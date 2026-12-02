@@ -7,6 +7,8 @@ import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.patches import Circle, Ellipse, FancyArrowPatch, FancyBboxPatch, Rectangle  # noqa: E402
 
 plt.rcParams["font.family"] = ["WenQuanYi Micro Hei", "DejaVu Sans"]
+plt.rcParams["svg.fonttype"] = "none"
+plt.rcParams["svg.hashsalt"] = "vision-upgrade"
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "docs", "diagrams", "vision_upgrade")
 
@@ -41,6 +43,7 @@ def canvas(w, h):
 def save(fig, name):
     os.makedirs(OUT, exist_ok=True)
     fig.savefig(os.path.join(OUT, name), facecolor="white")
+    fig.savefig(os.path.join(OUT, os.path.splitext(name)[0] + ".svg"), facecolor="white", metadata={"Date": None})
     plt.close(fig)
 
 
