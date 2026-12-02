@@ -1,5 +1,7 @@
 # visionContext 到底是什么
 
+> **完整方案已合并到 [`vision-context-design.md`](./vision-context-design.md)，字段和引用写法以那篇为准。** 本篇保留讨论过程。注意那篇把「第 x 张」的写法改为 `${vision.lastSearch[x]}`，x 从 1 开始。
+
 > 用大白话对齐：结构怎么定、和搜索结果、对话历史、模型上下文各是什么关系。  
 > 上一版字段太多，容易看成「每张图一个大对象 + 再套一层 visionContext」。这篇以这份为准。  
 > 业界对照见 [`vision-context-industry-practice.md`](./vision-context-industry-practice.md)。
