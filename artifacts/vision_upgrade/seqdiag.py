@@ -57,7 +57,7 @@ def item_height(it):
 
 
 def tag(ax, x, y, t):
-    c = DOUBT if t.startswith("Q") else (NEW if t.startswith("C") or t == "共用" else DIFF)
+    c = DOUBT if t.startswith("Q") else (NEW if t.startswith("C") or t in ("共用", "已定") else DIFF)
     w = tw(t, 7.0) + 1.4
     ax.add_patch(FancyBboxPatch((x, y - 1.15), w, 2.3, boxstyle="round,pad=0,rounding_size=0.8", fc=c, ec="none",
                                 zorder=8))
