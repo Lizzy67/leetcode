@@ -1,6 +1,6 @@
 """Wrap the figure SVGs into self-contained, editable HTML pages.
 
-Run fig1.py / fig2.py / fig3.py / fig4.py / fig5.py first (they write PNG + SVG), then this script.
+Run fig1.py ... fig5.py first (they write PNG + SVG), then this script.
 """
 import html
 import os
@@ -13,7 +13,7 @@ FIGS = [
     ("fig1_target_architecture", "图 1 · 小艺视觉升级系统架构 — 目标版"),
     ("fig2_compromise_architecture", "图 2 · 小艺视觉升级系统架构 — 妥协版"),
     ("fig3_encyclopedia_multi_path", "图 3 · 百科推荐多链路方案详解"),
-    ("fig4_capture_recommend_sequence", "图 4 · 小艺视觉相机帧采集与推荐系统 · 端云时序"),
+    ("fig4_capture_recommend_sequence", "图 4 · 小艺视觉升级 · 推荐 chips 链路时序"),
     ("fig5_encyclopedia_search_sequence", "图 5 · 小艺视觉升级 · 百科搜索链路时序（样图）"),
 ]
 

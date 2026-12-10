@@ -4,7 +4,8 @@
   ("msg", src, dst, label, kind, tags)       kind: req / ret
   ("self", lane, label, tags)
   ("phase", label, color)
-  ("frag", "open" / "else" / "close", name, guard, lane_from, lane_to)
+  ("frag", "open" / "else" / "close", name, guard, lane_from, lane_to[, inset])
+  ("ref", label, lane_from, lane_to)         引用另一张时序图
 """
 
 import re
@@ -53,6 +54,8 @@ def item_height(it):
         return 5.2
     if k == "frag":
         return {"open": 4.2, "else": 4.2, "close": 1.8}[it[1]]
+    if k == "ref":
+        return 6.4
     return 0
 
 
@@ -172,8 +175,9 @@ def render(*, W, lanes, seq, n_end, name, heading, sub, side, legend_items, x0=1
             for t in tags:
                 tx += tag(ax, tx, (y1 + y2) / 2, t) + 0.5
         elif k == "frag":
-            _, phase, fname, guard, fa, fb = it
-            xl, xr = lx[fa] - 6.0, lx[fb] + 6.0
+            _, phase, fname, guard, fa, fb = it[:6]
+            inset = it[6] if len(it) > 6 else 0.0
+            xl, xr = lx[fa] - 6.0 + inset, lx[fb] + 6.0 - inset
             if phase == "open":
                 frags.append([xl, xr, y - 0.6, fname, guard, []])
             elif phase == "else":
@@ -193,6 +197,15 @@ def render(*, W, lanes, seq, n_end, name, heading, sub, side, legend_items, x0=1
                 for ey, eg in elses:
                     ax.plot([xl, xr], [ey, ey], color="#475569", lw=0.9, ls=(0, (4, 2.5)), zorder=3)
                     ax.text(xl + 1.0, ey - 1.15, f"[{eg}]", fontsize=7.2, color=MUTED, va="center", zorder=6)
+        elif k == "ref":
+            _, label, fa, fb = it
+            xl, xr = lx[fa] - 4.0, lx[fb] + 4.0
+            yt, yb = y - 0.8, y - h + 0.6
+            ax.add_patch(plt.Rectangle((xl, yb), xr - xl, yt - yb, fc="#F8FAFC", ec="#475569", lw=1.0, zorder=5))
+            ax.add_patch(plt.Polygon([(xl, yt), (xl + 4.6, yt), (xl + 4.6, yt - 1.4), (xl + 3.7, yt - 2.3),
+                                      (xl, yt - 2.3)], closed=True, fc="#E2E8F0", ec="#475569", lw=0.9, zorder=6))
+            ax.text(xl + 0.9, yt - 1.15, "ref", fontsize=7.4, color=INK, weight="bold", va="center", zorder=7)
+            ax.text((xl + xr) / 2, (yt + yb) / 2, label, fontsize=FS, color=INK, ha="center", va="center", zorder=7)
         y -= h
 
     side(ax, right + 1.5, H - HEAD_TOP, W - 1.0 - (right + 1.5), top - bottom + 0.5)

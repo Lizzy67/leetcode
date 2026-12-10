@@ -1,137 +1,111 @@
-"""图 4 · 小艺视觉相机帧采集与推荐系统 · 端云时序图。
+"""图 4 · 小艺视觉升级 · 推荐 chips 链路时序。
 
-按「整体架构：小艺视觉相机帧采集与推荐系统」原图的编号（0、①～⑤、阶段 1 / 2）画成时序；
-右栏是原图右下角的五个关键问题（Q1～Q5），以及与当前 chips 方案的差异（D1～D4）。
+视觉端（含帧采集）调所有端模：HiAI 新主体检测（YOLO + 主体检测）。二维码在端上调 ScanKit；身份证、表格端上直出 chips；
+Others + 框同时发两个事件：事件 A 走看世界链路取百科结果（图 5），事件 B 交给 UG / 分发服务上云，调云大模型出单 / 多 chips。
+图片都来自视频流上云后的 MPS，端只上报时间戳。视觉端注册 service，分发服务有 chips 结果后回调弹出。
 """
 
-from seqdiag import FS2, LH2, NEW, render, tag, wrap
-from vu_common import CLD, INK, MUTED, VIS, FancyBboxPatch
+from seqdiag import FS2, LH2, render, section, side_box, tagged_lines
+from vu_common import CLD, INK, MUTED, VIS
+
+HIAI = "#C2410C"
 
 LANES = [
-    ("相机小艺", "视觉端 UI", VIS),
-    ("帧采集", "定帧 / 稳帧检测", VIS),
-    ("端侧情景感知", "含 ② 端侧理解", VIS),
-    ("分发端侧", "推荐", VIS),
-    ("MPS 存储", "OBS / SFS", "#64748B"),
-    ("云侧情景感知", "③ 云侧理解", CLD),
-    ("理解分析", "VLM 8B", CLD),
-    ("推荐系统（云）", "技能 / 话题 chips", CLD),
-    ("搜索知识", "百科 · 图检索", CLD),
-    ("VLM 27B", "复杂理解 / 话题", CLD),
-]
-SEQ = [
-    ("phase", "进入相机小艺 · 定帧", VIS),
-    ("msg", 0, 1, "0  进入相机小艺，起预览、开始推荐", "req", ()),
-    ("self", 1, "定帧 / 预览稳定性检测", ("Q1",)),
-    ("phase", "阶段 1 · 端云协同推荐（不带图），与上图并行", VIS),
-    ("frag", "open", "par", "上图", 0, 7),
-    ("msg", 1, 4, "0  采集图片 → 云：RTT 通道上传", "req", ("Q1",)),
-    ("msg", 4, 1, "存储 id（fileId）", "ret", ()),
-    ("frag", "else", "", "阶段 1：不带图", 0, 7),
-    ("msg", 1, 2, "①  上报采集结果：端 / 云图握手标识", "req", ("Q1",)),
-    ("self", 2, "②  端侧理解（可选）：分类 / 实体提取 / 主体坐标\n"
-                "NLU · ViKi 86M · VLM 1B/3B · bert · CNN · OCR · YOLO", ("Q5",)),
-    ("msg", 2, 3, "④  感知上报：理解结果", "req", ()),
-    ("msg", 3, 7, "阶段 1 推荐请求：分类 + 主体坐标（不带图）", "req", ()),
-    ("self", 7, "主要特征 / 规则匹配", ()),
-    ("msg", 7, 3, "技能 chips", "ret", ("D3",)),
-    ("msg", 3, 0, "第一批 chips 上屏", "req", ("Q4",)),
-    ("frag", "close", "", "", 0, 7),
-    ("phase", "阶段 2 · 端云协同推荐（带图标识）", CLD),
-    ("msg", 1, 2, "上图完成：握手标识 ↔ fileId", "req", ()),
-    ("frag", "open", "opt", "云侧理解（可选）", 2, 6),
-    ("msg", 2, 5, "③  云侧理解请求：握手标识 + fileId", "req", ()),
-    ("msg", 5, 4, "读取图片（按 fileId）", "req", ("Q2",)),
-    ("msg", 4, 5, "图片", "ret", ()),
-    ("msg", 5, 6, "分类 / 实体信息提取", "req", ()),
-    ("msg", 6, 5, "分类 + 实体 + 置信度", "ret", ()),
-    ("msg", 5, 2, "返回上传结果 + 感知理解结果", "ret", ("D4",)),
-    ("frag", "close", "", "", 2, 6),
-    ("msg", 2, 3, "⑤  感知上报：上传图结果（fileId）+ 理解结果", "req", ()),
-    ("msg", 3, 7, "阶段 2 推荐请求：带图标识（fileId）", "req", ("D4",)),
-    ("frag", "open", "opt", "百科", 7, 8),
-    ("msg", 7, 8, "图检索（依据分类）", "req", ("Q3",)),
-    ("msg", 8, 7, "百科知识", "ret", ("D1",)),
-    ("frag", "close", "", "", 7, 8),
-    ("frag", "open", "opt", "话题", 7, 9),
-    ("msg", 7, 9, "复杂理解 / 话题生成（生活话题等）", "req", ("D2",)),
-    ("msg", 9, 7, "话题", "ret", ()),
-    ("frag", "close", "", "", 7, 9),
-    ("self", 7, "阶段 2：更贴业务的模型理解，组装 chips", ()),
-    ("msg", 7, 3, "技能 chips + 话题 chips（含百科）", "ret", ("D3",)),
-    ("msg", 3, 0, "第二批 chips 上屏 / 补全", "req", ("Q4",)),
+    ("小艺视觉端", "含帧采集 · 注册 service", VIS, True),
+    ("HiAI", "新主体检测", HIAI, True),
+    ("ScanKit", "二维码识别", HIAI, True),
+    ("AREngine", "跟踪 · targetId 去重", HIAI, True),
+    ("UG / 分发服务", "端侧", VIS),
+    ("MPS", "视频流接入 / 帧缓存", "#64748B", True),
+    ("分发服务（云）", "编排 · 组装 chips", CLD),
+    ("8B 模型", "方长磊", CLD, True),
+    ("AIGC 大模型", "方荣杰", CLD),
 ]
 
+SEQ = [
+    ("phase", "进入小艺视觉", VIS),
+    ("msg", 0, 4, "注册 service（chips 结果回调）", "req", ()),
+    ("frag", "open", "loop", "预览期间持续", 0, 5),
+    ("msg", 0, 5, "看世界视频流链路（RTI 编码上云）：仅视频流，不开全双工、无语音", "req", ()),
+    ("self", 5, "按帧时间戳缓存\n帧时间戳 = RTI 编码上云时的端时间戳", ()),
+    ("frag", "close", "", "", 0, 5),
+    ("phase", "端侧检测（视觉端调所有端模）", HIAI),
+    ("msg", 0, 1, "预览帧", "req", ()),
+    ("self", 1, "新主体检测：YOLO + 主体检测", ()),
+    ("msg", 1, 0, "粗分类 + 主体框", "ret", ()),
+    ("msg", 0, 3, "起跟踪：targetId + 主体框", "req", ("Q1",)),
+    ("msg", 3, 0, "跟踪框；同一 targetId 已处理则去重", "ret", ()),
+    ("frag", "open", "alt", "二维码", 0, 8),
+    ("msg", 0, 2, "二维码区域", "req", ()),
+    ("msg", 2, 0, "二维码值", "ret", ()),
+    ("self", 0, "弹二维码 chip", ()),
+    ("frag", "else", "", "身份证 / 表格", 0, 8),
+    ("self", 0, "端上直接弹 chips 推荐", ()),
+    ("frag", "else", "", "Others + 框", 0, 8),
+    ("frag", "open", "par", "事件 A · 百科", 0, 8, 1.4),
+    ("ref", "事件 A：端时间戳 + 场景标识 + 主体框 + targetId → 看世界链路 → 百科结果（见图 5）", 0, 5),
+    ("frag", "else", "", "事件 B · 推荐 chips", 0, 8),
+    ("msg", 0, 4, "事件 B：端时间戳 + 粗分类 + 主体框 + targetId", "req", ()),
+    ("msg", 4, 6, "上云：事件 B", "req", ()),
+    ("msg", 6, 5, "按端时间戳取对应帧", "req", ("Q2",)),
+    ("msg", 5, 6, "图片", "ret", ()),
+    ("frag", "open", "par", "8B", 6, 8, 2.8),
+    ("msg", 6, 7, "图片 + 粗分类 → 出 chips", "req", ("Q3",)),
+    ("msg", 7, 6, "chips", "ret", ()),
+    ("frag", "else", "", "AIGC", 6, 8),
+    ("msg", 6, 8, "图片 + 粗分类 → 出 chips", "req", ()),
+    ("msg", 8, 6, "chips", "ret", ()),
+    ("frag", "close", "", "", 6, 8),
+    ("self", 6, "组装单 / 多 chips", ()),
+    ("msg", 6, 4, "chips 结果（带 targetId）", "ret", ()),
+    ("msg", 4, 0, "回调 service：弹出 chips", "req", ()),
+    ("frag", "close", "", "", 0, 8),
+    ("frag", "close", "", "", 0, 8),
+    ("phase", "chip 上屏", VIS),
+    ("msg", 0, 3, "按 targetId 取当前跟踪框", "req", ()),
+    ("msg", 3, 0, "跟踪框", "ret", ()),
+    ("self", 0, "百科 chip 与推荐 chips 按 targetId 合并，贴物体上屏", ("Q4",)),
+]
+
+DONE = [
+    ("已定", "视觉端包含帧采集，调所有端模（HiAI 新主体检测：YOLO + 主体检测）。"),
+    ("已定", "图片都从视频流上云后的 MPS 取：端只上报端时间戳，端侧情景感知不上传图片。"),
+    ("已定", "二维码端上调 ScanKit 识别；身份证、表格端上直接弹 chips。"),
+    ("已定", "Others + 框：事件 A 走看世界链路出百科（图 5）；事件 B 走 UG / 分发服务，调 8B、AIGC 大模型出单 / 多 chips。"),
+    ("已定", "视觉端注册 service，分发服务有 chips 结果后回调弹出。"),
+]
 QS = [
-    ("Q1", "上报时机", "上报给情景感知的时机：等 RTT 上传成功，还是携带唯一标识并行通知？端侧存储路径、云侧存储 id？"
-                   "预览态下的稳帧频率？上图时延多少？",
-     "带唯一标识并行通知，target id + 时间戳作幂等键；云侧按标识等图，短超时放弃。"
-     "稳帧 200–300ms、同一目标持续 300–500ms 才报，每个 target id 只报一次。"),
-    ("Q2", "云侧取图", "通过 MPS 服务检索，还是直接从存储介质拿？涉及云侧各服务（含百科）之间的通信。",
-     "各服务统一凭 fileId 经 MPS 取图，鉴权和生命周期一处管，不直连 OBS / SFS（待云侧确认）。"),
-    ("Q3", "百科需求给搜索", "场景 / 指标 / 时延 / 并发。",
-     "搜索只回实体 ID、置信度、上位类，不回原文；名字和简介按实体 ID 取实体卡片库。"),
-    ("Q4", "分批还是一次展示", "端侧体验：分批次展示，还是一次展示完毕？",
-     "分批。阶段 1 先出技能 chips；百科 / 话题 chips 到了按 target id 补到对应物体，同一目标只补一次。"),
-    ("Q5", "端侧级联识别", "受相机下 DDR / 内存 / 电流功耗，以及相机小艺需要端侧识别的核心场景约束。",
-     "端侧常开只做 YOLO 粗类 + 框 + target id；1B / 3B、OCR 按场景开关。"),
+    ("Q1", "targetId 由谁分配：HiAI 检测结果、视觉端，还是 AREngine 起跟踪时；目标丢失后重新出现是否换新 id。"),
+    ("Q2", "分发服务（云）怎么按端时间戳从 MPS 取帧：和看世界 DM 是否同一套取帧接口、权限。"),
+    ("Q3", "8B 和 AIGC 大模型是都调再合并，还是按场景选一个；各自时延。"),
+    ("Q4", "同一 targetId 上百科 chip 和推荐 chips 先后到达时怎么合并：出几颗、什么顺序、先到先出还是等齐。"),
 ]
-CS = [
-    ("C1", "端侧轻量模型 + 云侧重模型的分工，情景感知 / 分发 / 27B 的分层，与图 1 目标版一致。"),
-    ("C2", "阶段 1 不带图、按特征 / 规则匹配，对应现网 serviceRecommend 固定词表和端侧 chipsMlp。"),
-    ("C3", "上图拿存储 id、云侧凭 id 取图，与图 2 妥协版的 OBS fileId 一致，不依赖云侧按时间戳取帧。"),
-    ("C4", "端侧理解、云侧理解都可选、按场景配置，与「端上粗类 + 框，云上认实体」一致。"),
-]
-DS = [
-    ("D1", "百科文字来自「图检索 + 模型生成」，没有实体 ID 和卡片库；chip、卡片、对话可能各说各的（灵光的问题）。"
-           "→ 搜索只认实体，文字取卡片库。"),
-    ("D2", "27B 约 1.5s，对不上 300–500ms 的触发节奏。→ 27B 只出话题 chips 和点开后的对话，不挡百科 chip。"),
-    ("D3", "返回的 chips 没带 target id 和主体框，chip 无法贴物体、无法按目标去重。→ 推荐结果回带 target id。"),
-    ("D4", "③ 的结果先回端，再由端发阶段 2 请求，多一次端云往返。→ 云侧理解完成后可在云内直接串到推荐系统。"),
+REL = [
+    ("共用", "视觉端、HiAI、ScanKit、AREngine、MPS、8B 模型，和图 5 百科链路相同。"),
+    ("分开", "事件 B 走 UG / 分发服务和 AIGC 大模型；事件 A 走看世界 DM 和大搜。"),
 ]
 
 
 def draw_side(ax, x, ytop, w, h):
-    ax.add_patch(FancyBboxPatch((x, ytop - h), w, h, boxstyle="round,pad=0,rounding_size=0.8", fc="white",
-                                ec="#CBD5E1", lw=1.0, zorder=0))
-    ax.text(x + 1.2, ytop - 1.6, "关键问题（原图右下角）与建议", fontsize=11, color=INK, weight="bold", va="center")
-    y = ytop - 4.4
-    tw_ = w - 6.6
-    for code, head, q, sug in QS:
-        tag(ax, x + 1.2, y, code)
-        ax.text(x + 5.6, y, head, fontsize=10.2, color=INK, weight="bold", va="center")
-        y -= 3.2
-        for ln in wrap(q, FS2, tw_):
-            ax.text(x + 5.6, y, ln, fontsize=FS2, color=MUTED, va="center")
-            y -= LH2
-        y -= 0.3
-        lines = wrap(sug, FS2, tw_ - 5.4)
-        ax.text(x + 5.6, y, "建议", fontsize=FS2, color=NEW, weight="bold", va="center")
-        for ln in lines:
-            ax.text(x + 10.8, y, ln, fontsize=FS2, color=INK, va="center")
-            y -= LH2
-        y -= 1.8
-    for head, items in (("与当前 chips 方案一致的部分", CS), ("与当前 chips 方案的差异", DS)):
-        y -= 0.4
-        ax.plot([x + 1.2, x + w - 1.2], [y + 1.2, y + 1.2], color="#E2E8F0", lw=1.0)
-        ax.text(x + 1.2, y - 0.6, head, fontsize=11, color=INK, weight="bold", va="center")
-        y -= 3.6
-        for code, txt in items:
-            tag(ax, x + 1.2, y, code)
-            for ln in wrap(txt, FS2, tw_):
-                ax.text(x + 5.6, y, ln, fontsize=FS2, color=INK, va="center")
-                y -= LH2
-            y -= 1.1
-    return y
+    side_box(ax, x, ytop, w, h)
+    ax.text(x + 1.2, ytop - 1.6, "已定", fontsize=11, color=INK, weight="bold", va="center")
+    y = tagged_lines(ax, x + 1.2, ytop - 4.6, w - 2.4, DONE)
+    y = section(ax, x + 1.2, y - 0.4, w - 2.4, "待确认")
+    y = tagged_lines(ax, x + 1.2, y, w - 2.4, QS)
+    y = section(ax, x + 1.2, y - 0.4, w - 2.4, "和图 5 百科链路的关系")
+    y = tagged_lines(ax, x + 1.2, y, w - 2.4, REL)
+    ax.text(x + 1.2, y - 0.6, "样图，模块名和步骤待对齐后再调整。", fontsize=FS2 - 1, color=MUTED, va="center")
+    return y - LH2
 
 
 def draw():
-    render(W=240, lanes=LANES, seq=SEQ, n_end=4, name="fig4_capture_recommend_sequence.png",
-           heading="图 4 · 小艺视觉相机帧采集与推荐系统 · 端云时序",
-           sub="按原架构图的编号（0、①～⑤、阶段 1 / 2）展开；Q 为原图右下角的关键问题，C / D 为与当前 chips 方案一致 / 有差异之处",
-           side=draw_side,
-           legend_items=[("frag", None, None, "par 并行 / opt 可选"), ("tag", "Q1", None, "原图关键问题"),
-                         ("tag", "C1", None, "与当前方案一致"), ("tag", "D1", None, "与当前方案的差异")])
+    render(W=226, lanes=LANES, seq=SEQ, n_end=5, name="fig4_capture_recommend_sequence.png",
+           heading="图 4 · 小艺视觉升级 · 推荐 chips 链路时序",
+           sub="视觉端调所有端模，按粗分类分流；Others + 框同时发事件 A（百科，见图 5）和事件 B（推荐 chips）。"
+               "绿色「共用」为与图 5 共用的模块",
+           side=draw_side, x0=12.0, dx=18.0, head_w=16.8,
+           legend_items=[("frag", None, None, "loop / alt / par / ref"), ("tag", "Q1", None, "待确认"),
+                         ("tag", "已定", None, "已确认"), ("tag", "共用", None, "与图 5 共用")])
 
 
 if __name__ == "__main__":
