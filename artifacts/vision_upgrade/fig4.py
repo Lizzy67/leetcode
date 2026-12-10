@@ -4,13 +4,8 @@
 右栏是原图右下角的五个关键问题（Q1～Q5），以及与当前 chips 方案的差异（D1～D4）。
 """
 
-import re
-
-from vu_common import CLD, DOUBT, INK, MUTED, NEW, VIS, FancyArrowPatch, FancyBboxPatch, canvas, plt, save, title
-
-W = 240
-DIFF = "#D97706"
-END_BG, CLD_BAND = "#FFF7ED", "#EFF6FF"
+from seqdiag import FS2, LH2, NEW, render, tag, wrap
+from vu_common import CLD, INK, MUTED, VIS, FancyBboxPatch
 
 LANES = [
     ("相机小艺", "视觉端 UI", VIS),
@@ -24,35 +19,6 @@ LANES = [
     ("搜索知识", "百科 · 图检索", CLD),
     ("VLM 27B", "复杂理解 / 话题", CLD),
 ]
-X0, DX = 11.0, 18.4
-LX = [X0 + i * DX for i in range(len(LANES))]
-RIGHT = LX[-1] + 9.5
-
-
-def tw(text, fs):
-    return sum((0.56 if ord(c) < 128 else 1.0) * fs / 7.2 for c in text)
-
-
-def wrap(text, fs, width):
-    out = []
-    for para in text.split("\n"):
-        tokens = re.findall(r"[A-Za-z0-9_.\-/]+|.", para)
-        line = ""
-        for tok in tokens:
-            if line and tw(line + tok, fs) > width and tok not in "，。、；：）」":
-                out.append(line.rstrip())
-                line = tok.lstrip()
-            else:
-                line += tok
-        out.append(line)
-    return out
-
-
-# ---------- 时序条目 ----------
-# ("msg", src, dst, label, kind, tags)   kind: req / ret
-# ("self", lane, label, tags)
-# ("phase", label, color)
-# ("frag", "open"/"else"/"close", name, guard, lane_from, lane_to)
 SEQ = [
     ("phase", "进入相机小艺 · 定帧", VIS),
     ("msg", 0, 1, "0  进入相机小艺，起预览、开始推荐", "req", ()),
@@ -95,148 +61,6 @@ SEQ = [
     ("msg", 7, 3, "技能 chips + 话题 chips（含百科）", "ret", ("D3",)),
     ("msg", 3, 0, "第二批 chips 上屏 / 补全", "req", ("Q4",)),
 ]
-
-FS = 7.6
-FS2 = 9.6
-LH2 = 2.75
-ROW = 5.0
-SELF_ROW = 6.4
-
-
-def item_height(it):
-    k = it[0]
-    if k == "msg":
-        return ROW
-    if k == "self":
-        return SELF_ROW + 2.3 * it[2].count("\n")
-    if k == "phase":
-        return 5.2
-    if k == "frag":
-        return {"open": 4.2, "else": 4.2, "close": 1.8}[it[1]]
-    return 0
-
-
-HEAD_TOP = 9.0
-HEAD_H = 7.4
-BODY = sum(item_height(it) for it in SEQ)
-LEG_H = 8.0
-H = HEAD_TOP + 2.6 + HEAD_H + 2.0 + BODY + 2.0 + LEG_H + 2.0
-
-
-def tag(ax, x, y, t):
-    c = DOUBT if t.startswith("Q") else (NEW if t.startswith("C") else DIFF)
-    w = tw(t, 7.0) + 1.4
-    ax.add_patch(FancyBboxPatch((x, y - 1.15), w, 2.3, boxstyle="round,pad=0,rounding_size=0.8", fc=c, ec="none",
-                                zorder=8))
-    ax.text(x + w / 2, y, t, fontsize=7.0, color="white", ha="center", va="center", weight="bold", zorder=9)
-    return w
-
-
-def right_edge(ax, t):
-    r = ax.figure.canvas.get_renderer()
-    bb = t.get_window_extent(renderer=r)
-    return ax.transData.inverted().transform((bb.x1, bb.y1))[0]
-
-
-def side_color(lane):
-    return VIS if lane <= 3 else CLD
-
-
-def draw():
-    fig, ax = canvas(W, H)
-    title(ax, H, "图 4 · 小艺视觉相机帧采集与推荐系统 · 端云时序",
-          "按原架构图的编号（0、①～⑤、阶段 1 / 2）展开；Q 为原图右下角的关键问题，C / D 为与当前 chips 方案一致 / 有差异之处")
-
-    top = H - HEAD_TOP
-    bottom = 2.0 + LEG_H + 2.0
-    # 端 / 云 底色
-    end_l, end_r = LX[0] - 9.0, (LX[3] + LX[4]) / 2
-    ax.add_patch(FancyBboxPatch((end_l, bottom - 0.5), end_r - end_l - 0.4, top - bottom + 0.5,
-                                boxstyle="round,pad=0,rounding_size=0.8", fc=END_BG, ec=VIS, lw=1.0, zorder=0))
-    ax.add_patch(FancyBboxPatch((end_r + 0.4, bottom - 0.5), RIGHT - end_r - 0.4, top - bottom + 0.5,
-                                boxstyle="round,pad=0,rounding_size=0.8", fc=CLD_BAND, ec=CLD, lw=1.0,
-                                ls=(0, (5, 3)), zorder=0))
-    ax.text(end_l + 1.0, top - 1.3, "端侧", fontsize=8.5, color=VIS, weight="bold", va="center", zorder=1)
-    ax.text(end_r + 1.4, top - 1.3, "云侧", fontsize=8.5, color=CLD, weight="bold", va="center", zorder=1)
-
-    hy = top - 2.6 - HEAD_H
-    for x, (name, sub, c) in zip(LX, LANES):
-        ax.add_patch(FancyBboxPatch((x - 8.2, hy), 16.4, HEAD_H - 0.6, boxstyle="round,pad=0,rounding_size=0.6",
-                                    fc="white", ec=c, lw=1.5, zorder=3))
-        ax.text(x, hy + HEAD_H - 2.4, name, fontsize=8.8, color=INK, weight="bold", ha="center", va="center",
-                zorder=4)
-        ax.text(x, hy + 1.9, sub, fontsize=7.0, color=MUTED, ha="center", va="center", zorder=4)
-        ax.plot([x, x], [bottom + 0.5, hy], color="#94A3B8", lw=0.9, ls=(0, (3, 2.5)), zorder=1)
-
-    y = hy - 2.0
-    frags = []
-    for it in SEQ:
-        h = item_height(it)
-        k = it[0]
-        if k == "phase":
-            _, label, c = it
-            yy = y - 2.4
-            ax.plot([end_l + 0.6, RIGHT - 0.6], [yy, yy], color=c, lw=0.9, ls=(0, (1, 1.5)), zorder=2)
-            w = tw(label, 8.0) + 2.0
-            ax.add_patch(FancyBboxPatch((end_l + 1.0, yy - 1.35), w, 2.7, boxstyle="round,pad=0,rounding_size=1.0",
-                                        fc=c, ec="none", zorder=6))
-            ax.text(end_l + 1.0 + w / 2, yy, label, fontsize=8.0, color="white", weight="bold", ha="center",
-                    va="center", zorder=7)
-        elif k == "msg":
-            _, a, b, label, kind, tags = it
-            yy = y - h + 1.0
-            c = side_color(a)
-            ls = "-" if kind == "req" else (0, (4, 2.5))
-            ax.add_patch(FancyArrowPatch((LX[a], yy), (LX[b], yy), arrowstyle="-|>", mutation_scale=9, color=c,
-                                         lw=1.2, ls=ls, shrinkA=0, shrinkB=0, zorder=4))
-            lx = min(LX[a], LX[b]) + 1.2
-            t_ = ax.text(lx, yy + 1.6, label, fontsize=FS, color=INK, va="center", zorder=7,
-                         bbox=dict(fc="white", ec="none", pad=0.5, alpha=0.9))
-            tx = right_edge(ax, t_) + 1.0
-            for t in tags:
-                tx += tag(ax, tx, yy + 1.6, t) + 0.5
-        elif k == "self":
-            _, ln, label, tags = it
-            x = LX[ln]
-            y1 = y - 1.2
-            y2 = y - h + 1.0
-            c = side_color(ln)
-            ax.plot([x, x + 3.2, x + 3.2], [y1, y1, y2], color=c, lw=1.2, zorder=4)
-            ax.add_patch(FancyArrowPatch((x + 3.2, y2), (x, y2), arrowstyle="-|>", mutation_scale=9, color=c,
-                                         lw=1.2, shrinkA=0, shrinkB=0, zorder=4))
-            t_ = ax.text(x + 4.2, (y1 + y2) / 2, label, fontsize=FS, color=INK, va="center", linespacing=1.35,
-                         zorder=7, bbox=dict(fc="white", ec="none", pad=0.5, alpha=0.9))
-            tx = right_edge(ax, t_) + 1.0
-            for t in tags:
-                tx += tag(ax, tx, (y1 + y2) / 2, t) + 0.5
-        elif k == "frag":
-            _, phase, name, guard, fa, fb = it
-            xl, xr = LX[fa] - 6.0, LX[fb] + 6.0
-            if phase == "open":
-                frags.append([xl, xr, y - 0.6, name, guard, []])
-            elif phase == "else":
-                frags[-1][5].append((y - 0.6, guard))
-            else:
-                xl, xr, ytop, name, guard0, elses = frags.pop()
-                ybot = y - 0.6
-                ax.add_patch(plt.Rectangle((xl, ybot), xr - xl, ytop - ybot, fc="none", ec="#475569", lw=0.9,
-                                           zorder=3))
-                tab_w = tw(name, 7.4) + 2.4
-                ax.add_patch(plt.Polygon([(xl, ytop), (xl + tab_w, ytop), (xl + tab_w, ytop - 1.4),
-                                          (xl + tab_w - 0.9, ytop - 2.3), (xl, ytop - 2.3)],
-                                         closed=True, fc="#E2E8F0", ec="#475569", lw=0.9, zorder=5))
-                ax.text(xl + 1.0, ytop - 1.15, name, fontsize=7.4, color=INK, weight="bold", va="center", zorder=6)
-                ax.text(xl + tab_w + 1.0, ytop - 1.15, f"[{guard0}]", fontsize=7.2, color=MUTED, va="center",
-                        zorder=6)
-                for ey, eg in elses:
-                    ax.plot([xl, xr], [ey, ey], color="#475569", lw=0.9, ls=(0, (4, 2.5)), zorder=3)
-                    ax.text(xl + 1.0, ey - 1.15, f"[{eg}]", fontsize=7.2, color=MUTED, va="center", zorder=6)
-        y -= h
-
-    draw_side(ax, RIGHT + 1.5, H - HEAD_TOP, W - 1.0 - (RIGHT + 1.5), top - bottom + 0.5)
-    draw_legend(ax, end_l, 2.0, RIGHT - end_l, LEG_H)
-    save(fig, "fig4_capture_recommend_sequence.png")
-
 
 QS = [
     ("Q1", "上报时机", "上报给情景感知的时机：等 RTT 上传成功，还是携带唯一标识并行通知？端侧存储路径、云侧存储 id？"
@@ -301,33 +125,13 @@ def draw_side(ax, x, ytop, w, h):
     return y
 
 
-def draw_legend(ax, x, y, w, h):
-    ax.add_patch(FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0,rounding_size=0.6", fc="white", ec="#CBD5E1",
-                                lw=1.0, zorder=3))
-    ax.text(x + 1.2, y + h / 2, "图例", fontsize=8.5, color=INK, weight="bold", va="center", zorder=4)
-    cx = x + 8.0
-    cy = y + h / 2
-    items = [
-        ("arrow", VIS, "-", "端侧发起"),
-        ("arrow", CLD, "-", "云侧发起"),
-        ("arrow", "#64748B", (0, (4, 2.5)), "返回"),
-        ("frag", None, None, "par 并行 / opt 可选"),
-        ("tag", "Q1", None, "原图关键问题"),
-        ("tag", "C1", None, "与当前方案一致"),
-        ("tag", "D1", None, "与当前方案的差异"),
-    ]
-    for kind, a, b, label in items:
-        if kind == "arrow":
-            ax.add_patch(FancyArrowPatch((cx, cy), (cx + 6, cy), arrowstyle="-|>", mutation_scale=9, color=a,
-                                         lw=1.2, ls=b, shrinkA=0, shrinkB=0, zorder=4))
-            cx += 7.0
-        elif kind == "frag":
-            ax.add_patch(plt.Rectangle((cx, cy - 1.2), 6, 2.4, fc="none", ec="#475569", lw=0.9, zorder=4))
-            cx += 7.0
-        else:
-            cx += tag(ax, cx, cy, a) + 1.0
-        ax.text(cx, cy, label, fontsize=7.0, color=INK, va="center", zorder=4)
-        cx += tw(label, 7.0) + 5.0
+def draw():
+    render(W=240, lanes=LANES, seq=SEQ, n_end=4, name="fig4_capture_recommend_sequence.png",
+           heading="图 4 · 小艺视觉相机帧采集与推荐系统 · 端云时序",
+           sub="按原架构图的编号（0、①～⑤、阶段 1 / 2）展开；Q 为原图右下角的关键问题，C / D 为与当前 chips 方案一致 / 有差异之处",
+           side=draw_side,
+           legend_items=[("frag", None, None, "par 并行 / opt 可选"), ("tag", "Q1", None, "原图关键问题"),
+                         ("tag", "C1", None, "与当前方案一致"), ("tag", "D1", None, "与当前方案的差异")])
 
 
 if __name__ == "__main__":
