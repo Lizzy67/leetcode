@@ -8,6 +8,7 @@
 | 图 2 · 妥协版系统架构 | `fig2_compromise_architecture.html` | `fig2_compromise_architecture.svg` | `fig2_compromise_architecture.png` |
 | 图 3 · 百科推荐多链路方案详解 | `fig3_encyclopedia_multi_path.html` | `fig3_encyclopedia_multi_path.svg` | `fig3_encyclopedia_multi_path.png` |
 | 图 4 · 相机帧采集与推荐系统端云时序 | `fig4_capture_recommend_sequence.html` | `fig4_capture_recommend_sequence.svg` | `fig4_capture_recommend_sequence.png` |
+| 图 5 · 百科搜索链路时序（样图） | `fig5_encyclopedia_search_sequence.html` | `fig5_encyclopedia_search_sequence.svg` | `fig5_encyclopedia_search_sequence.png` |
 
 ## 编辑 HTML
 
@@ -27,7 +28,7 @@ SVG 里的文字是真文本，可以导入 PowerPoint（插入 → 图片 → S
 
 ## 重新生成
 
-脚本在 `artifacts/vision_upgrade/`：先跑 `fig1.py`～`fig4.py`（输出 PNG + SVG），再跑 `build_html.py` 生成 HTML。
+脚本在 `artifacts/vision_upgrade/`：先跑 `fig1.py`～`fig5.py`（图 4、图 5 的时序画法在 `seqdiag.py`）（输出 PNG + SVG），再跑 `build_html.py` 生成 HTML。
 
 ## 图 1 · 目标版系统架构
 
@@ -107,3 +108,18 @@ sequenceDiagram
     RS-->>ED: 技能 chips + 话题 chips（含百科）（D3）
     ED->>UI: 第二批 chips 上屏 / 补全（Q4）
 ```
+
+## 图 5 · 小艺视觉升级 · 百科搜索链路时序（样图）
+
+百科搜索不走推荐系统（云），单独成图。走小艺看世界视频流链路，仅视频流，不开全双工、不涉及语音：端上报「端时间戳 + 场景标识（小艺视觉升级）」，DM 按时间戳从 MPS 取对应帧送大搜图片搜索，文字结果再送 8B 模型出百科结果。
+
+和图 4 推荐链路共用的只有小艺视觉端、MPS、8B 模型三个模块（图上标「共用」），其余模块都不同，所以分开画。
+
+![图 5 百科搜索链路](diagrams/vision_upgrade/fig5_encyclopedia_search_sequence.png)
+
+待确认：
+
+- **Q1**：端时间戳和 MPS 帧时间戳是否同一时基；按「最近帧 + 容差」取，帧没到时短超时放弃。
+- **Q2**：上报是否带主体框和 target id。带框才能裁出主体送大搜、chip 才能贴物体；target id 用于去重。
+- **Q3**：8B 只吃大搜文字，还是文字 + 图片；8B 改写三方文字后上屏要过法务（此前结论是三方原文不上屏）。
+- **Q4**：结果走看世界下行，还是另走通道；下发是否带实体 ID，供卡片和后续对话复用。
