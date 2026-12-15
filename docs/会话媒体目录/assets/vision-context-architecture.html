@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<style>
+  :root { --ink:#1c2925; --muted:#5f6d67; --line:#d3dcd8; --teal:#0e6f66; --wash:#eef6f3;
+          --s1:#2b5aa0; --s1bg:#eaf1fb; --s2:#0e6f66; --s2bg:#e6f4f0; --s3:#7a4bb0; --s3bg:#f3edfb;
+          --s4:#b26a00; --s4bg:#fff3df; --s5:#2e7d32; --s5bg:#ecf6ec; --red:#b3261e; --redbg:#fdecea; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#fff; color:var(--ink); font:13px/1.5 "WenQuanYi Micro Hei","Noto Sans SC",sans-serif; }
+  .page { width:1760px; padding:24px 28px 20px; }
+  h1 { margin:0 0 4px; font-size:24px; }
+  .sub { color:var(--muted); margin:0 0 14px; font-size:13.5px; }
+  code { font:11.5px ui-monospace,Menlo,Consolas,monospace; background:#eef2f1; padding:0 3px; border-radius:3px; }
+
+  .why { display:grid; grid-template-columns:1.25fr 1fr 1fr; gap:12px; margin-bottom:14px; }
+  .box { border:1.5px solid var(--line); border-radius:10px; padding:10px 13px; }
+  .box h3 { margin:0 0 6px; font-size:14px; }
+  .bad { border-color:var(--red); background:var(--redbg); } .bad h3 { color:var(--red); }
+  .good { border-color:var(--teal); background:var(--wash); } .good h3 { color:var(--teal); }
+  .box ul { margin:0; padding-left:18px; } .box li { margin-bottom:2px; }
+  .kpi { display:flex; gap:10px; margin:4px 0 6px; }
+  .kpi div { flex:1; background:#fff; border:1px solid #efc2bd; border-radius:6px; padding:3px 8px; }
+  .kpi b { font-size:20px; color:var(--red); }
+
+  .flow { display:grid; grid-template-columns:96px repeat(5,1fr); gap:0; border:1.5px solid var(--line); border-radius:12px; overflow:hidden; }
+  .sh { padding:9px 10px 8px; text-align:center; color:#fff; font-weight:700; font-size:16px; position:relative; }
+  .sh small { display:block; font-weight:400; font-size:12px; opacity:.92; }
+  .sh::after { content:"▶"; position:absolute; right:-9px; top:50%; transform:translateY(-50%); font-size:18px; z-index:2; }
+  .sh:last-child::after { display:none; }
+  .h1 { background:var(--s1); } .h1::after { color:var(--s1); }
+  .h2 { background:var(--s2); } .h2::after { color:var(--s2); }
+  .h3 { background:var(--s3); } .h3::after { color:var(--s3); }
+  .h4 { background:var(--s4); } .h4::after { color:var(--s4); }
+  .h5 { background:var(--s5); }
+  .corner { background:#f3f6f5; }
+  .lane { background:#f3f6f5; border-top:1.5px solid var(--line); padding:10px 8px; font-weight:700; font-size:14px; color:var(--teal); display:flex; flex-direction:column; justify-content:center; text-align:center; }
+  .lane span { font-weight:400; font-size:11.5px; color:var(--muted); }
+  .cell { border-top:1.5px solid var(--line); border-left:1px dashed var(--line); padding:9px 9px; display:flex; flex-direction:column; gap:6px; }
+  .c1 { background:#f8fbff; } .c2 { background:#f6fbf9; } .c3 { background:#fbf8fe; } .c4 { background:#fffbf3; } .c5 { background:#f7fbf7; }
+  .none { color:#a3ada9; font-size:12px; text-align:center; margin:auto; }
+  .n { border:1.5px solid; border-radius:7px; padding:5px 8px; background:#fff; font-size:12.5px; }
+  .n b { display:block; font-size:13px; }
+  .n .m { color:var(--muted); font-size:11.5px; }
+  .b1 { border-color:var(--s1); } .b2 { border-color:var(--s2); } .b3 { border-color:var(--s3); } .b4 { border-color:var(--s4); } .b5 { border-color:var(--s5); }
+  .hl { background:var(--s4bg); border-color:var(--s4); border-width:2px; }
+  .src { display:grid; grid-template-columns:1fr 1fr; gap:5px; }
+  .src .n { padding:4px 7px; font-size:12px; }
+  .src .n b { font-size:12.5px; }
+  .view { font:11.5px/1.45 ui-monospace,Menlo,Consolas,monospace; background:#fff; border:1.5px solid var(--s2); border-radius:7px; padding:6px 8px; white-space:pre; }
+  .thumbs { display:flex; gap:4px; flex-wrap:wrap; }
+  .th { width:44px; height:34px; border-radius:4px; background:linear-gradient(135deg,#c9d8e8,#e8eef4); border:1px solid #b5c4d3; font-size:10.5px; display:flex; align-items:flex-end; justify-content:flex-end; padding:1px 3px; font-weight:700; color:#33475b; }
+  .th.sun { background:linear-gradient(135deg,#f7c873,#f19b5b); border-color:#d68a46; color:#5a2c08; }
+  .th.p { outline:2px solid var(--s3); }
+  .hide { font-size:11.5px; color:var(--red); }
+  .hide s { color:#a77; }
+  .tbl { width:100%; border-collapse:collapse; font-size:11.5px; background:#fff; }
+  .tbl th, .tbl td { border:1px solid #ead7b6; padding:3px 5px; text-align:left; vertical-align:top; }
+  .tbl th { background:var(--s4bg); }
+  .loop { grid-column:2 / span 5; border-top:1.5px solid var(--line); background:#f7fbf7; padding:7px 12px; font-size:12.5px; color:var(--s5); font-weight:700; text-align:center; }
+
+  .ev { display:grid; grid-template-columns:1fr 1.55fr; gap:12px; margin-top:14px; }
+  .ev h3 { margin:0 0 8px; font-size:14px; color:var(--teal); }
+  .ev .note { font-size:11.5px; color:var(--muted); margin-top:6px; }
+  .up { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+  .up div { border:1px solid var(--line); border-radius:6px; padding:4px 8px; font-size:12px; }
+  .up div b { color:var(--s1); }
+  .fmt { width:100%; border-collapse:collapse; font-size:12px; }
+  .fmt th, .fmt td { border:1px solid var(--line); padding:5px 7px; vertical-align:top; text-align:left; }
+  .fmt th { background:#f3f6f5; }
+  .fmt td code { white-space:pre-wrap; word-break:break-all; }
+  .gap { color:var(--red); font-weight:700; }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>视觉上下文方案架构：聚合 → 编码 → 引用 → 转换 → 执行</h1>
+  <p class="sub">把散落在对话历史各处的图片信息抽出来，单独放进一个视觉上下文；模型只看编号和语义，Runtime 负责找图、按下一个工具的要求换格式，再交给工具执行</p>
+
+  <div class="why">
+    <div class="box bad">
+      <h3>现状：模型从对话历史里「翻」图</h3>
+      <div class="kpi"><div>单独修图接续 选图准确率 <b>95%</b></div><div>混入文生图 + 图库搜索 后 <b>70%</b></div></div>
+      靠人工在 skill 里写有效图源规则：从对话末尾往上读，停在第一条有效图源；文生图认关键字取第 n 个 thumb；图库搜索认 <code>mediaUri</code> 取第 n 个 order；修图认 <code>outputUri</code>；另认用户上传信息。
+    </div>
+    <div class="box bad">
+      <h3>典型错误用例</h3>
+      用户「在文生图结果上接着改」：模型没读到上一轮文生图的图片信息，往上翻到<b>上上轮修图工具的返回</b>，用错了图。<br><br>
+      根因：图片信息混在不同角色、不同格式的工具结果文本里，选图规则<b>人工无法穷尽</b>，多图融合更复杂的选图诉求撑不住。
+    </div>
+    <div class="box good">
+      <h3>方案思路</h3>
+      <ul>
+        <li><b>聚合</b>：所有来源的图进同一个视觉上下文</li>
+        <li><b>编码</b>：每张图一个编号；对模型隐藏 id / uri / url / entityId 这类无语义信息</li>
+        <li><b>引用</b>：模型只输出编号，Runtime 查到对应图片</li>
+        <li><b>转换</b>：按下一个工具的入参声明取字段；需要云 id 就直接调上传，<b>省一轮模型推理</b></li>
+        <li><b>执行</b>：工具执行，产出图再回到聚合</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="flow">
+    <div class="sh corner"></div>
+    <div class="sh h1">① 聚合<small>各来源图片收进同一账本</small></div>
+    <div class="sh h2">② 编码<small>编号 + 隐藏无语义地址</small></div>
+    <div class="sh h3">③ 引用<small>模型说编号，Runtime 找图</small></div>
+    <div class="sh h4">④ 转换<small>按下个工具的入参声明备图</small></div>
+    <div class="sh h5">⑤ 执行<small>工具处理，产出回流</small></div>
+
+    <!-- 模型 -->
+    <div class="lane">模型<span>只看语义<br>只说编号</span></div>
+    <div class="cell c1"><div class="none">不参与<br>不再从历史里翻图、不靠 skill 规则认格式</div></div>
+    <div class="cell c2">
+      <div class="m" style="font-size:11.5px;color:var(--muted)">每轮看到一块视觉上下文（历史之后、当前这句话之前）：</div>
+<div class="view">#3   上传  室内自拍
+#13  图库  沙滩，阴天
+#15  图库  日落，海边，有太阳
+ …   最近搜索 #13～#60 共 48 张
+#61  修图  #52 加了帽子
+#62  文生图 漫画小狗
+当前选中：#62</div>
+      <div class="thumbs"><div class="th">3</div><div class="th">13</div><div class="th sun">15</div><div class="th">…</div><div class="th">61</div><div class="th p">62</div></div>
+    </div>
+    <div class="cell c3">
+      <div class="n b3"><b>用户：把有太阳那张和小狗融合</b><span class="m">模型对照描述和缩略图，直接写编号</span></div>
+      <div class="n b3"><b>多图融合 ( #15 , #62 )</b><span class="m">「第 3 张」→ 最近搜索第 3 张；「这张 / 再淡一点」→ 当前选中</span></div>
+      <div class="n b3"><b>对不上时：先调内置选图</b><span class="m">按描述过滤，必要时让视觉模型看候选缩略图，返回编号</span></div>
+    </div>
+    <div class="cell c4"><div class="none">不参与<br>格式、上传、下载都不需要模型再推理一轮</div></div>
+    <div class="cell c5"><div class="n b5"><b>收到工具结果摘要</b><span class="m">「已生成融合图 #63」，不含任何地址</span></div></div>
+
+    <!-- Runtime -->
+    <div class="lane">Runtime<span>维护账本<br>找图、换格式</span></div>
+    <div class="cell c1">
+      <div class="n b1"><b>统一入账</b><span class="m">一张图记一行；所有入口走同一个入账逻辑</span></div>
+      <div class="n b1"><b>一行记什么</b><span class="m">地址（云 id / 公网 url / 本地 uri / entityId，有几个记几个）· 来源 · 描述（tag、caption）· 来自哪次工具返回 · 第几轮</span></div>
+      <div class="n b1"><b>工具怎么接入</b><span class="m">新工具按标准图片字段返回；老工具不改返回，补一份配置说明图在哪个字段</span></div>
+    </div>
+    <div class="cell c2">
+      <div class="n b2"><b>分配编号</b><span class="m">会话内从 1 递增，不回收、不重排；同一批搜索结果编号连续</span></div>
+      <div class="n b2"><b>对模型隐藏</b><span class="hide"><s>id</s> · <s>uri</s> · <s>url</s> · <s>entityId</s> · <s>桶名</s></span><br><span class="m">只保留编号、来源、描述</span></div>
+      <div class="n b2"><b>裁剪</b><span class="m">当前选中必列；最近几轮的图列出；搜索超过 30 张只列前 30 行，其余只给范围</span></div>
+    </div>
+    <div class="cell c3">
+      <div class="n b3"><b>编号 → 账本行</b><span class="m">#15 → 图库 uri；#62 → 文生图 url</span></div>
+      <div class="n b3"><b>编号不存在 / 越界</b><span class="m">不调工具，退回模型重选，不猜</span></div>
+      <div class="n b3"><b>写当前选中</b><span class="m">被用到的编号成为「当前选中」，支撑「再淡一点」</span></div>
+    </div>
+    <div class="cell c4">
+      <div class="n b4"><b>读下一个工具的入参声明</b><span class="m">在端上还是云上执行；要云 id、公网 url 还是本地 uri</span></div>
+      <table class="tbl">
+        <tr><th>工具要</th><th>账本里有</th><th>Runtime 做</th></tr>
+        <tr><td>云 id</td><td>云 id</td><td>直接给</td></tr>
+        <tr><td>云 id</td><td>只有本地 uri</td><td><b>直接调上传工具</b>，拿到 id</td></tr>
+        <tr><td>本地 uri</td><td>只有 url / 云 id</td><td>下载到沙箱</td></tr>
+        <tr><td>公网 url</td><td>云 id</td><td>临时签名 url</td></tr>
+      </table>
+      <div class="n b4 hl"><b>新拿到的地址写回这一行</b><span class="m">下次同一张图不再重复上传 / 下载</span></div>
+    </div>
+    <div class="cell c5">
+      <div class="n b5"><b>产出图入账</b><span class="m">修图 / 融合 / 剪辑结果分配新编号（如 #63），并设为当前选中</span></div>
+    </div>
+
+    <!-- 图源与工具 -->
+    <div class="lane">图源 &amp; 工具<span>端侧 / 云侧</span></div>
+    <div class="cell c1">
+      <div class="src">
+        <div class="n b1"><b>用户上传</b><span class="m">云 id</span></div>
+        <div class="n b1"><b>图库搜索</b><span class="m">本地 uri</span></div>
+        <div class="n b1"><b>文生图</b><span class="m">公网 url / thumb</span></div>
+        <div class="n b1"><b>修图结果</b><span class="m">本地 uri</span></div>
+        <div class="n b1"><b>文 / 图搜索配图</b><span class="m">公网 url（待确认）</span></div>
+        <div class="n b1"><b>onApp 截图</b><span class="m">云 id（待确认）</span></div>
+      </div>
+      <div class="m" style="font-size:11.5px;color:var(--muted)">格式各不相同，见下方实证</div>
+    </div>
+    <div class="cell c2"><div class="none">—</div></div>
+    <div class="cell c3"><div class="none">—</div></div>
+    <div class="cell c4">
+      <div class="n b4"><b>上传工具（端 → 云）</b><span class="m">由 Runtime 直接调用，不经过模型</span></div>
+      <div class="n b4"><b>下载（云 → 端沙箱）</b><span class="m">供端侧工具使用</span></div>
+    </div>
+    <div class="cell c5">
+      <div class="n b5"><b>云侧：AI 修图 · 多图融合</b><span class="m">收到云 id 或 url</span></div>
+      <div class="n b5"><b>端侧：视频剪辑 · 本地编辑</b><span class="m">收到沙箱 uri</span></div>
+      <div class="n b5"><b>文生图 · 其他多模态工具</b><span class="m">同样只收真实地址，不感知编号</span></div>
+    </div>
+
+    <div class="loop">↺ 执行产出的新图回到 ① 聚合，拿到新编号 —— 下一轮「再淡一点」「和第 3 张融合」都能接上</div>
+  </div>
+
+  <div class="ev">
+    <div class="box">
+      <h3>实证 · 用户上传图片的入口</h3>
+      <div class="up">
+        <div><b>相册选图</b>　手动选一张或多张</div>
+        <div><b>拖拽</b>　拖进对话框</div>
+        <div><b>截图</b>　截屏后发送 / 截图快捷入口</div>
+        <div><b>识屏</b>　对当前屏幕识图</div>
+        <div><b>onApp 截图</b>　在应用内对当前页面截图</div>
+        <div><b>读屏</b>　读当前屏幕内容</div>
+        <div><b>伴生模式</b>　边用应用边问</div>
+        <div><b>看世界</b>　打开相机对着拍</div>
+        <div><b>车机行车记录</b>　车机场景的画面</div>
+        <div><b>AI 眼镜</b>　眼镜拍摄后提问</div>
+      </div>
+      <div class="note">以上入口来自三仓代码对照：端侧上传有三条平行上云通路，云侧至少 8 处各自构建「当前图片」上下文——同一件事各写一遍，正是要聚合的原因。聚合后它们都记为来源「上传」，一张图一行。</div>
+    </div>
+    <div class="box">
+      <h3>实证 · 各来源图片在对话历史里的样子（现状）→ 进账本后</h3>
+      <table class="fmt">
+        <tr><th style="width:110px">来源</th><th>现状：模型要从哪条消息里认出来</th><th style="width:250px">进账本后，模型只看到</th></tr>
+        <tr><td><b>文生图</b></td><td>工具结果，文本类型；文本里有文生图关键字，取第 n 个 <code>thumb</code><br><code>{"role":"toolResult","type":"text","text":"…【文生图关键字】…thumb…"}</code></td><td><code>#62 文生图 漫画小狗</code></td></tr>
+        <tr><td><b>图库搜索</b></td><td>工具结果，文本里带图库路径和顺序号，取第 n 个 <code>order</code><br><code>{"role":"toolResult","type":"text","text":"…\"mediaUri\":\"file://media/Photo/…\",\"order\":n…"}</code></td><td><code>#13～#60 图库 …</code>（前 30 张带描述和缩略图）</td></tr>
+        <tr><td><b>修图</b></td><td>工具结果，文本里带输出路径<br><code>{"role":"toolResult","type":"text","text":"…\"outputUri\":\"file:/…\"…"}</code></td><td><code>#61 修图 #52 加了帽子</code></td></tr>
+        <tr><td><b>用户上传</b></td><td>用户消息附带的上传图片信息（云 id + 桶名）</td><td><code>#3 上传 室内自拍</code></td></tr>
+        <tr><td><b>搜索配图</b></td><td class="gap">待补样例（预计为公网 url）</td><td><code>#n 网搜 …</code></td></tr>
+        <tr><td><b>onApp 截图</b></td><td class="gap">待补样例（预计为上传后的云 id）</td><td><code>#n 上传 应用截图</code></td></tr>
+      </table>
+      <div class="note">现状一栏的格式按 skill 里的有效图源规则还原，并非抓取的原始报文；字段名以实际工具返回为准。现状下另有一条通用规则：从对话末尾往上读，跳过无效消息，停在第一条有效图源，不比较时间戳——一旦某轮图片信息没读到，就会越过它用到更早的图（即上方错误用例）。</div>
+    </div>
+  </div>
+</div>
+</body>
+</html>
