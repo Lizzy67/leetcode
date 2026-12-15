@@ -4,7 +4,8 @@
 > 本篇合并了同目录前几篇的结论，字段以本篇为准：  
 > 讨论过程见 [`vision-context-search-edit-chain.md`](./vision-context-search-edit-chain.md)，业界对照见 [`vision-context-industry-practice.md`](./vision-context-industry-practice.md)，三仓代码对照见 [`vision-context-repo-analysis.md`](./vision-context-repo-analysis.md)。  
 > 配图：[方案架构（聚合 → 编码 → 引用 → 转换 → 执行）](./assets/vision-context-architecture.png)，[端云模块改造与工作量](./assets/vision-ledger-modules.png)，[三层披露与跨轮链路（四图合一）](./assets/vision-context-layers.png)。  
-> 汇报稿：[`vision_context_report.pptx`](./vision_context_report.pptx)（由 `generate_vision_context_ppt.py` 生成）。
+> 汇报稿：[`vision_context_report.pptx`](./vision_context_report.pptx)（由 `generate_vision_context_ppt.py` 生成）。  
+> 开发接入：[`tool-result-ref-dev-spec.md` §13 图片引用](../工具参数引用/tool-result-ref-dev-spec.md)（与结果引用、应用变量名共用一个执行前拦截器；含 `vision.load` 按需看图）。
 
 ---
 
@@ -398,6 +399,8 @@ Runtime 内置，不由业务各自实现。
   "video.clip": { "runsOn": "device", "accepts": ["uri"] }
 }
 ```
+
+开发接入时写在图片参数上：`refKind: "vision"` + `accept.valueTypes`，与结果引用的 `accept` 同一套字段，见 [`tool-result-ref-dev-spec.md` §13.7](../工具参数引用/tool-result-ref-dev-spec.md)。
 
 ### 8.2 搬运规则
 
