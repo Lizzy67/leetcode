@@ -3,7 +3,7 @@
 > 状态：方案定稿稿，用于和已有实现对照、评估改动量。  
 > 本篇合并了同目录前几篇的结论，字段以本篇为准：  
 > 讨论过程见 [`vision-context-search-edit-chain.md`](./vision-context-search-edit-chain.md)，业界对照见 [`vision-context-industry-practice.md`](./vision-context-industry-practice.md)。  
-> 配图：[方案架构（聚合 → 编码 → 引用 → 转换 → 执行）](./assets/vision-context-architecture.png)，[端云模块改造与工作量](./assets/vision-ledger-modules.png)。
+> 配图：[方案架构（聚合 → 编码 → 引用 → 转换 → 执行）](./assets/vision-context-architecture.png)，[端云模块改造与工作量](./assets/vision-ledger-modules.png)，[三层披露与跨轮链路（四图合一）](./assets/vision-context-layers.png)。
 
 ---
 
@@ -180,6 +180,69 @@ VisionContext 瘦视图        ← 每次请求覆盖重写
 | 当前用户句之前单独一块 | 放 | 和 query 紧挨着，模型能直接对照「第 3 张」「有太阳」 |
 
 **缩略图像素**：只贴 `picked` 的图和 `lastSearch` 前 30 张（沿用现有 30 张上限）。每张缩略图旁标 number。不在这里的图，模型只能看到 `desc`。
+
+三层披露（L1 文本瘦视图、L2 缩略图、L3 `vision.select` 临时看图）和一张图跨轮的完整链路见 [四图合一](./assets/vision-context-layers.png)。
+
+### 4.1 消息角色
+
+瘦视图和缩略图放在同一条 **developer** 消息里。它是 Runtime 每轮注入的状态，不是用户说的话；用 developer，模型会把它当成查 number 的清单，而不是用户意图。引用约定仍留在系统提示里，那段固定、可缓存。
+
+模型协议或 prompt 拼装不认 developer，或会把 developer 消息提前到系统提示里时，退到**单独一条 user** 消息：紧挨在真实 query 前面，正文用 `<VisionContext>…</VisionContext>` 包住，并在系统提示里说明这个标签是会话图片清单。
+
+```text
+system     引用约定（固定）
+…历史…
+developer  VisionContext 瘦视图 + 缩略图（本次请求现拼）
+user       再淡一点
+```
+
+### 4.2 固定挂载，不走场景化 prompt
+
+现有图片上下文按场景挂：按 promptId 分发到十几个场景 builder，图片只在「有图那一轮」写进上下文，后续轮次删掉。瘦视图不跟这条路：
+
+1. **场景列举不全**：用户会在纯聊天轮说「刚才那张再淡一点」，哪个场景漏挂，模型就看不到图。
+2. **体积已在块内控制**：`picked` 必列、`lastSearch` 只列前 30 行、老化按轮次，不需要再加一层场景开关。
+3. **位置固定，缓存稳定**：每轮同一位置覆盖重写，前缀缓存的切分点不变；按场景忽有忽无会打碎缓存。
+4. **统一渲染**：账本非空就由 prompt 拼装统一渲染同一块，不让各场景 builder 各自决定。会话里没有图时整块不出现——这是「有没有内容」，不是「哪个场景」。
+
+### 4.3 样例：用户说「再淡一点」时模型看到的上下文
+
+会话里已有 12 张图（number 3 是早前上传的自拍），之后搜索 48 张，编号 13～60；把搜索第 40 张（number 52）加了帽子，得到 61。
+
+```text
+system
+  本会话图片在 VisionContext 里，用 number 指代。给工具传图片只写 ${vision.…}，不写地址。
+  「第 x 张」默认指最近一次搜索，写 ${vision.lastSearch[x]}；「这张 / 刚才那张」写 ${vision.picked}。
+  描述了内容但清单里对不上时，先调 vision.select。
+
+……已有对话历史（只追加，里面没有任何一轮的 VisionContext）……
+user       帮我搜去年在海边拍的照片。
+assistant  tool_call gallery.search { "query": "去年 海边" }
+tool       找到 48 张，已放入会话图片。
+assistant  找到 48 张，要处理哪几张？
+user       把第 40 张 P 个帽子。
+assistant  tool_call image.edit { "images": ["${vision.lastSearch[40]}"], "instruction": "加一顶帽子" }
+tool       已生成修图结果。
+assistant  加好了。
+
+developer  （本次请求现拼，不写回历史）
+  {
+    "imageInfo": [
+      { "number": 3,  "source": "upload", "desc": "室内自拍" },
+      { "number": 13, "source": "search", "desc": "沙滩，阴天" },
+      { "number": 15, "source": "search", "desc": "日落，海边，有太阳" },
+      "… number 16～42，同批搜索前 30 张的明细行 …",
+      { "number": 61, "source": "edit",   "desc": "第 52 张加了帽子" }
+    ],
+    "lastSearch": { "first": 13, "count": 48 },
+    "picked": [61]
+  }
+  [缩略图 number=13] … [缩略图 number=42] [缩略图 number=61]
+
+user       再淡一点。
+```
+
+模型写 `image.edit { "images": ["${vision.picked}"], "instruction": "颜色再淡一点" }`，Runtime 把 `${vision.picked}` 解析为 number 61。number 43～60 没有明细行和像素，只靠 `lastSearch` 范围知道存在；「第 40 张」由 Runtime 按 `first + 40 - 1 = 52` 换算，模型不需要看见 52。
 
 ---
 
