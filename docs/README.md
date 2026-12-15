@@ -13,5 +13,6 @@
 | [会话媒体目录](./会话媒体目录/) | 视觉上下文完整方案（`vision-context-design.md`）、讨论过程、业界对照、三仓改造对照、多图融合前置取图、方案架构图与端云模块改造图、汇报 PPT |
 | [Camera-UEC](./Camera-UEC/) | Camera Tab UEC 预览流 / 深度方案 |
 | [Jev-Meta-Muse](./Jev-Meta-Muse/) | Jev 与 Meta Muse 一页对照 |
+| [AI-Agent-TMG](./AI-Agent-TMG/) | AI Agent TMG 运作章程与首期例会议程 |
 
 各主题目录内自包含说明文档、HTML、PPT、生成脚本及所需 `assets/`。
