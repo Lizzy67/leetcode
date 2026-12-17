@@ -12,6 +12,7 @@
 | [相册整理](./相册整理/) | 相册全量搜索 / 接续追加方案 |
 | [会话媒体目录](./会话媒体目录/) | 视觉上下文完整方案（`vision-context-design.md`）、讨论过程、业界对照、三仓改造对照、多图融合前置取图、方案架构图与端云模块改造图、汇报 PPT |
 | [Camera-UEC](./Camera-UEC/) | Camera Tab UEC 预览流 / 深度方案 |
+| [视觉chips](./视觉chips/) | 小艺视觉端推荐 / 百科 chips 方案、架构图与评审 PPT |
 | [Jev-Meta-Muse](./Jev-Meta-Muse/) | Jev 与 Meta Muse 一页对照 |
 
 各主题目录内自包含说明文档、HTML、PPT、生成脚本及所需 `assets/`。

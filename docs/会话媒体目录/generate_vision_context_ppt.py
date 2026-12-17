@@ -38,8 +38,10 @@ GREEN = RGBColor(46, 125, 50)
 GREEN_BG = RGBColor(237, 247, 238)
 ROSE = RGBColor(179, 38, 30)
 ROSE_BG = RGBColor(255, 241, 242)
-CODE_BG = RGBColor(30, 41, 59)
-CODE_FG = RGBColor(226, 232, 240)
+CODE_BG = RGBColor(241, 245, 249)
+CODE_FG = RGBColor(30, 41, 59)
+CODE_LINE = RGBColor(226, 232, 240)
+HEAD_BG = RGBColor(220, 241, 238)
 
 FONT = "Microsoft YaHei"
 MONO = "Consolas"
@@ -92,16 +94,19 @@ def bg(slide, color=LIGHT):
 
 
 def header(slide, title, sub=""):
-    bar = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, 0, 0, W, Inches(0.82))
-    fill(bar, NAVY)
+    bar = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, 0, 0, W, Inches(0.86))
+    fill(bar, WHITE)
     no_line(bar)
-    acc = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, 0, Inches(0.82), W, Inches(0.05))
+    rule = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, 0, Inches(0.86), W, Inches(0.015))
+    fill(rule, LINE)
+    no_line(rule)
+    acc = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.4), Inches(0.2), Inches(0.07), Inches(0.46))
     fill(acc, TEAL)
     no_line(acc)
-    tf = tbox(slide, Inches(0.4), Inches(0.12), Inches(12.5), Inches(0.66))
-    run(tf.paragraphs[0], title, 20, True, WHITE)
+    tf = tbox(slide, Inches(0.58), Inches(0.1), Inches(12.4), Inches(0.7))
+    run(tf.paragraphs[0], title, 20, True, NAVY)
     if sub:
-        run(tf.add_paragraph(), sub, 11, False, RGBColor(148, 163, 184))
+        run(tf.add_paragraph(), sub, 11, False, MUTED)
 
 
 def footer(slide, page):
@@ -151,11 +156,12 @@ def add_lines(tf, lines, size=12, color=SLATE, first=False):
 
 
 def code(slide, l, t, w, h, text, size=10.5, title=None):
-    rect(slide, l, t, w, h, CODE_BG, None)
+    rect(slide, l, t, w, h, CODE_BG, CODE_LINE, 1.0)
+    rect(slide, l, t + Inches(0.12), Inches(0.05), h - Inches(0.24), TEAL, None, shape=MSO_SHAPE.RECTANGLE)
     top = t + Inches(0.08)
     if title:
         tf0 = tbox(slide, l + Inches(0.14), top, w - Inches(0.28), Inches(0.3))
-        run(tf0.paragraphs[0], title, 10.5, True, RGBColor(94, 234, 212))
+        run(tf0.paragraphs[0], title, 10.5, True, TEAL_D)
         top += Inches(0.3)
     tf = tbox(slide, l + Inches(0.14), top, w - Inches(0.28), h - (top - t) - Inches(0.06))
     for i, line in enumerate(text.strip("\n").split("\n")):
@@ -184,7 +190,7 @@ def pill(slide, l, t, w, h, text, fg, bgc, size=12, bold=True):
     run(p, text, size, bold, fg)
 
 
-def table(slide, l, t, w, rows, col_w, size=11, row_h=0.36, head_bg=NAVY, zebra=True):
+def table(slide, l, t, w, rows, col_w, size=11, row_h=0.36, head_bg=HEAD_BG, zebra=True):
     shape = slide.shapes.add_table(len(rows), len(rows[0]), l, t, w, Inches(row_h * len(rows)))
     tbl = shape.table
     for j, cw in enumerate(col_w):
@@ -203,7 +209,7 @@ def table(slide, l, t, w, rows, col_w, size=11, row_h=0.36, head_bg=NAVY, zebra=
             for k, line in enumerate(str(text).split("\n")):
                 p = tf.paragraphs[0] if k == 0 else tf.add_paragraph()
                 if i == 0:
-                    run(p, line, size, True, WHITE)
+                    run(p, line, size, True, TEAL_D)
                 else:
                     run(p, line, size - (0.5 if mono else 0), j == 0, NAVY if j == 0 else SLATE, MONO if mono else FONT)
             cell.fill.solid()
@@ -239,17 +245,25 @@ def image_fit(slide, path, l, t, max_w, max_h):
 
 # ---------- 1 封面 ----------
 s = blank()
-bg(s, NAVY)
-band = rect(s, 0, Inches(2.15), W, Inches(2.75), RGBColor(30, 41, 59), None, shape=MSO_SHAPE.RECTANGLE)
-rect(s, 0, Inches(2.15), Inches(0.14), Inches(2.75), TEAL, None, shape=MSO_SHAPE.RECTANGLE)
-label(s, Inches(0.8), Inches(2.4), Inches(11.5), Inches(0.8), "视觉上下文（VisionContext）方案", 38, True, WHITE)
-label(s, Inches(0.8), Inches(3.3), Inches(11.5), Inches(0.5), "多来源图片统一聚合与编号引用，提升多图选图准确率", 20, False, RGBColor(153, 246, 228))
-tf = label(s, Inches(0.8), Inches(4.05), Inches(11.5), Inches(0.5), "", 14)
+bg(s, WHITE)
+rect(s, 0, 0, W, Inches(0.12), TEAL, None, shape=MSO_SHAPE.RECTANGLE)
+for i in range(9):
+    fg, bgc = STEP_COLORS[i % 5]
+    tl, tt = Inches(9.75 + (i % 3) * 0.98), Inches(1.75 + (i // 3) * 0.98)
+    picked = i == 4
+    sh = rect(s, tl, tt, Inches(0.86), Inches(0.86), bgc, TEAL if picked else fg, 3.0 if picked else 1.0)
+    tf = sh.text_frame
+    tf.vertical_anchor = MSO_ANCHOR.MIDDLE
+    tf.paragraphs[0].alignment = PP_ALIGN.CENTER
+    run(tf.paragraphs[0], f"#{13 + i}", 13, True, fg)
+label(s, Inches(9.75), Inches(4.75), Inches(2.82), Inches(0.35), "每张图一个编号，模型只写编号", 11, False, MUTED, PP_ALIGN.CENTER)
+rect(s, Inches(0.8), Inches(2.35), Inches(0.09), Inches(1.45), TEAL, None, shape=MSO_SHAPE.RECTANGLE)
+label(s, Inches(1.1), Inches(2.25), Inches(8.4), Inches(0.9), "视觉上下文（VisionContext）方案", 34, True, NAVY)
+label(s, Inches(1.1), Inches(3.15), Inches(8.4), Inches(0.5), "多来源图片统一聚合与编号引用，提升多图选图准确率", 18, False, TEAL_D)
 for i, name in enumerate(STEPS):
-    run(tf.paragraphs[0], name, 16, True, WHITE)
-    if i < len(STEPS) - 1:
-        run(tf.paragraphs[0], "  →  ", 16, False, RGBColor(148, 163, 184))
-label(s, Inches(0.8), Inches(6.4), Inches(11.5), Inches(0.4), "智能体语音助手 · 视觉多模态 · 方案汇报", 13, False, RGBColor(148, 163, 184))
+    fg, bgc = STEP_COLORS[i]
+    pill(s, Inches(1.1 + i * 1.45), Inches(4.35), Inches(1.2), Inches(0.46), name, fg, bgc, 14)
+label(s, Inches(1.1), Inches(6.4), Inches(11.5), Inches(0.4), "智能体语音助手 · 视觉多模态 · 方案汇报", 13, False, MUTED)
 
 # ---------- 2 背景 ----------
 s = blank()
