@@ -84,8 +84,9 @@ ${namespace.实体.属性}
 图片引用（§13）：
 
 ```
-${vision.picked}            ${vision.image[15]}
+${vision.picked}            ${vision.image[15]}           ${vision.image[13:24]}
 ${vision.lastSearch[3]}     ${vision.lastSearch[-2:]}     ${vision.lastUpload}
+${vision.search[-1]}        ${vision.search[-2:]}         ${vision.search[-2][3]}
 ```
 
 - `vision` 为保留命名空间，真值来源是视觉账本，不查工作记忆，也不查语义词典。
@@ -267,9 +268,9 @@ createCollage.beforeHookPolicy {
 | 应用变量名未收录 | **短路**，错误类型 `ENTITY_NOT_FOUND`。不调用业务工具。按该命名空间的兜底策略进入「查询已安装应用」，查询结果校验后刷新词典（§12.4） |
 | 应用变量名命中多条 | **短路**，错误类型 `ENTITY_AMBIGUOUS`。返回候选摘要（展示名 + 消歧引用，不含包名真值），或把合法引用写入该参数枚举。**禁止**按安装顺序或最近使用静默选一个包 |
 | 图片编号不存在、搜索序号越界 | **短路**，错误类型 `VISION_NOT_FOUND`。错误中给出当前可用范围（如「最近搜索为第 1～48 张」）。**禁止**取最近或相邻编号 |
-| `picked` / `lastSearch` / `lastUpload` 为空 | **短路**，错误类型 `VISION_EMPTY`，提示模型先选图或请用户指定 |
+| `picked` / `lastSearch` / `search[k]` / `lastUpload` 为空 | **短路**，错误类型 `VISION_EMPTY`，提示模型先选图或请用户指定 |
 | 图片参数收到裸地址或非 `vision` 引用 | **短路**，错误类型 `REF_LITERAL_FORBIDDEN`，提示改写 `${vision.…}` |
-| 引用张数与参数不符（单图参数收到多张） | **短路**，错误类型 `VISION_CARDINALITY`，列出解析出的编号 |
+| 引用张数与参数不符（单图参数收到多张，或超过参数 `maxItems`） | **短路**，错误类型 `VISION_CARDINALITY`，列出解析出的编号范围与张数；超上限时由模型向用户确认后分批或缩小范围 |
 | 上传 / 下载 / 签名失败 | **短路**，错误类型 `VISION_TRANSFER_FAILED`。**禁止**把端上 uri 交给云工具，或把云地址交给只收本地路径的端工具 |
 
 ---
@@ -538,8 +539,8 @@ forbidPermission(bundleName=${app.某冷门应用.bundleName})
 | | 结果引用（§4） | 应用变量名（§12） | 图片引用（本节） |
 |---|---|---|---|
 | 真值来源 | 工作记忆 | 语义词典 | 视觉账本 |
-| 模型写入 | `${searchPhotos_1.fileUri}` | `${app.抖音.bundleName}` | `${vision.lastSearch[3]}`、`${vision.picked}` |
-| 模型看到 | 原文 / 占位符 / 无 | 无（只写变量名） | 编号 + 来源 + 描述；按需缩略图 |
+| 模型写入 | `${searchPhotos_1.fileUri}` | `${app.抖音.bundleName}` | `${vision.lastSearch[3]}`、`${vision.search[-2:]}`、`${vision.picked}` |
+| 模型看到 | 原文 / 占位符 / 无 | 无（只写变量名） | 单张图：编号 + 来源 + 描述；搜索批次：一个对象；按需看图 |
 | 历史里留下 | 占位符或摘要 | 变量名 | 编号标签 `#61` |
 | 地址形态 | 字段原值 | 词典值 | 按目标工具要求选择，缺则上传 / 下载 |
 | 省掉的那一轮 | 抄写长值 | 查询已安装应用 | 上传图片以换取云 id |
@@ -560,7 +561,9 @@ VisionContext {
     { number: 61, source: "edit",   uri: "file:/data/edit/edit_52.jpg",
       desc: "第 52 张加了帽子", resultId: "e5f6a7b8", batchIndex: 0, turn: 6 }
   ],
-  lastSearch: { resultId: "a1b2c3d4", first: 13, count: 48 },
+  searches: [
+    { resultId: "a1b2c3d4", query: "海边日落", first: 13, count: 48, turn: 4 }
+  ],
   picked: [61],
   nextNumber: 62
 }
@@ -569,7 +572,10 @@ VisionContext {
 - `number` 会话内从 1 递增，**禁止**回收或重排；同一批入账的图编号连续。
 - 一行的 `fileId` / `url` / `uri` 至少有一个；上传、下载得到的新地址写回同一行。
 - `source` 取值：`upload`、`search`、`web`、`gen`、`edit`、`clip`。
-- `lastSearch` 只被下一次搜索类工具覆盖；`picked` 由引用解析、产出工具与用户点选更新。
+- 账本**必须**每张图一行：地址、上传 / 下载写回、`picked`、「基于 #15」都按单张记录；编号入账即分配，历史标签才能一直对得上。
+- `searches` 按入账先后记录最近 K 批搜索（**建议** K = 5），每批一个对象：`query`（搜索词，来自工具入参或返回）、`first` / `count`（编号区间）、`turn`。新的一批追加到末尾，超出 K 时从头移出；移出的只是批次对象，图片行仍在账本中，编号照常可用。
+- `lastSearch` 不是单独字段，是 `searches` 最后一批的简写；文生图、修图、上传都不改变 `searches`。
+- `picked` 由引用解析、产出工具与用户点选更新。
 - 账本**禁止**进入模型上下文；签名 url **禁止**写入账本。
 
 ### 13.4 入账：产出图片的工具怎么接
@@ -602,7 +608,8 @@ searchPhotos.produces {
     orderPath: "order",       // 可选：按该字段排序后分配编号
     descPath:  "tags",        // 可选：tag / caption；数组拼成一句
     source:    "search",
-    isSearch:  true           // 这一批覆盖 lastSearch
+    queryPath: "$params.query", // 可选：批次的搜索词，默认取工具入参 query
+    isSearch:  true           // 这一批追加到 searches
   }
 }
 textToImage.produces { media: { listPath: "images", refPath: "thumb", refAs: "url", source: "gen" } }
@@ -645,15 +652,19 @@ desc 来自工具返回（tag、caption、搜索结果描述）。上传图默�
     { number: 15, source: "search", desc: "日落，海边，有太阳" },
     { number: 61, source: "edit",   desc: "第 52 张加了帽子" }
   ],
-  lastSearch: { first: 13, count: 48 },
+  searches: [
+    { query: "海边日落", first: 13, count: 48 }
+  ],
   picked: [61]
 }
 ```
 
-- 只含 `number`、`source`、`desc`、`lastSearch` 范围、`picked`；地址、桶名、`resultId` **禁止**进入；
-- 列行规则：`picked` 必列；最近 N 轮（**建议** 3～5）入账的行列出；`lastSearch` 超过 30 张时只列前 30 行，其余只靠 `first` / `count` 表达；
-- 缩略图（可选）：只附 `picked` 与 `lastSearch` 前 30 张，每张标编号；
-- 瘦视图**禁止**写入对话历史：`picked` 与 `lastSearch` 每轮可能变化，历史只追加，旧副本会误导模型；
+- 只含 `number`、`source`、`desc`、批次的 `query` / `first` / `count`、`picked`；地址、桶名、`resultId` **禁止**进入；
+- **搜索批次只给一个对象，不逐张列行**。「第 3 张」靠 `first + 3 - 1`，「都要」靠整批引用，都不需要逐张明细；逐张列 30 行每轮约 1k token、只覆盖前 30 张、批次边界不清，按内容挑图交给 `vision.select`（§13.8）；
+- `imageInfo` 只列单独有意义的图：`picked` 必列；上传、文生图、修图 / 融合 / 剪辑结果在最近 N 轮（**建议** 3～5）内列出；搜索图只有被选中或被用过一次才进 `imageInfo`；
+- 小批次可选展开：批次张数不超过阈值（**建议** 5）时，可以同时把这几张列进 `imageInfo`；
+- 不默认附缩略图；需要看像素时走 `vision.load`；
+- 瘦视图**禁止**写入对话历史：`picked` 与 `searches` 每轮可能变化，历史只追加，旧副本会误导模型；
 - 固定挂载：账本非空即挂，不按场景 promptId 决定挂不挂。
 
 ### 13.6 写法与求值
@@ -662,11 +673,18 @@ desc 来自工具返回（tag、caption、搜索结果描述）。上传图默�
 |----------|--------|----------|
 | 这张 / 刚才那张 / 再淡一点 | `${vision.picked}` | `picked` 中的行 |
 | 第 15 张（瘦视图里的编号） | `${vision.image[15]}` | `number = 15` |
-| 搜索结果第 3 张 | `${vision.lastSearch[3]}` | `number = first + 3 - 1` |
-| 最后两张 | `${vision.lastSearch[-2:]}` | 这批末尾两张 |
+| 搜索结果第 3 张 | `${vision.lastSearch[3]}` | 最近一批的 `first + 3 - 1` |
+| 最后两张 | `${vision.lastSearch[-2:]}` | 最近一批末尾两张 |
+| 这些都要 | `${vision.search[-1]}` | 最近一批全部 |
+| 猫和狗都加进相册（先搜猫、再搜狗） | `${vision.search[-2:]}` | 最近两批全部 |
+| 猫的第 2 张（后来又搜了狗） | `${vision.search[-2][2]}` | 倒数第二批的第 2 张 |
+| 第 13 到 24 张 | `${vision.image[13:24]}` | 编号闭区间 |
 | 我刚传的 | `${vision.lastUpload}` | 最近一次 `source = upload` 的那批 |
 
-- `lastSearch[x]` 的 x 为用户所说序号，从 1 开始；
+- `lastSearch` 等同 `search[-1]`；`search[k]` 的 k 按 `searches` 下标取，负数从末尾数，`search[-2:]` 为最近两批；
+- `[x]` 的 x 为用户所说序号，从 1 开始；
+- 中间隔了别的搜索时，模型按瘦视图里的 `query` 定位批次（先搜猫、再搜狗、又搜兔子，「猫和狗都要」写 `["${vision.search[-3]}", "${vision.search[-2]}"]`，**禁止**写 `search[-2:]`）；
+- 一个参数里的多个引用按出现顺序展开、去重；
 - 求值结果是账本行，不是地址；地址在 §13.7 按目标参数选取；
 - 失败按 §9 短路；解析成功并实际用于调用的编号写入 `picked`。
 
@@ -679,7 +697,15 @@ imageEdit.runsOn: "cloud"
 imageEdit.params.images {
   refKind: "vision",
   accept: { valueTypes: ["fileId", "url"] },
-  cardinality: "many"
+  cardinality: "many",
+  maxItems: 9
+}
+albumAdd.runsOn: "device"
+albumAdd.params.images {
+  refKind: "vision",
+  accept: { valueTypes: ["uri"] },
+  cardinality: "many",
+  maxItems: 50
 }
 videoClip.runsOn: "device"
 videoClip.params.image {
@@ -720,10 +746,10 @@ videoClip.params.image {
 - 单次张数上限由运行时配置（**建议** ≤ 4）；`detail` 透传给支持分辨率档位的模型；
 - 序号已明确（「第 3 张」「再淡一点」）时**禁止**先 load，直接调用业务工具。
 
-**vision.select**（可选，P1）：候选超出瘦视图明细、需要在整批里按内容挑选时调用。先按 desc 文本过滤，不够再由视觉模型看候选缩略图，只返回编号，不上传、不下载、不改格式。
+**vision.select**（P0，搜索批次不逐张列行后为必需）：在一批或几批搜索结果里按内容挑选时调用。先按 desc 文本过滤，不够再由视觉模型看候选缩略图，只返回编号，不上传、不下载、不改格式。
 
 ```json5
-{ scope: "lastSearch", query: "有太阳", limit: 1 }   // → { numbers: [15], reason: "海边日落，太阳在画面中央" }
+{ scope: "search[-1]", query: "有太阳", limit: 1 }   // → { numbers: [15], reason: "海边日落，太阳在画面中央" }
 ```
 
 | 选法 | 例子 | 怎么定 |
@@ -731,13 +757,15 @@ videoClip.params.image {
 | 序号 | 第 3 张、最后两张 | 模型直接写引用 |
 | 清单里看得出 | 有太阳的那张，desc 有「太阳」 | 模型看瘦视图写编号 |
 | 要看像素 | 「哪张更亮」，或 desc 为空 | `vision.load` 后模型判断 |
-| 整批里挑 | 有太阳的那张，在第 31～48 张 | `vision.select` |
+| 整批里挑 | 有太阳的那张（搜索批次不逐张列行） | `vision.select` |
+| 整批都要 | 「这些都加进相册」 | `${vision.search[-1]}` |
 | 用户点选 | 界面勾选 | 端侧上报，运行时写 `picked` |
 
 ### 13.9 Skill 约定
 
 - 图片参数一律写 `${vision.…}`；**禁止**填写任何图片地址；
 - 「第 x 张」默认指最近一次搜索，写 `${vision.lastSearch[x]}`；「这张 / 刚才那张」写 `${vision.picked}`；
+- 「都要」「这些」写整批 `${vision.search[k]}`，**禁止**逐个抄编号；跨批按 `query` 选批次；
 - 清单里对不上又需要看图时调用 `vision.load`；
 - 删除按工具结果格式认图的有效图源规则（关键字取 thumb、`mediaUri` 取 order、`outputUri`、往上找第一条有效图源）。
 
@@ -745,11 +773,15 @@ videoClip.params.image {
 
 ### 13.10 验收
 
-- [ ] 搜索返回 48 张：入账 48 行、编号连续；历史中为 `#13～#60`，不含 `mediaUri`；瘦视图列前 30 行；
+- [ ] 搜索返回 48 张：入账 48 行、编号连续；历史中为 `#13～#60`，不含 `mediaUri`；瘦视图只有一个批次对象，`imageInfo` 不含这 48 行；
 - [ ] 「第 3 张 P 个帽子」：模型写 `${vision.lastSearch[3]}`；云修图收到可访问的云地址；新图入账为 `edit` 并成为 `picked`；
 - [ ] 「再淡一点」：解析到上一步的修图结果，不翻到更早的图；
 - [ ] 文生图后「在这张上接着改」（现状错误用例）：解析到文生图结果，不用更早的修图结果；
 - [ ] 搜索后再文生图，说「搜索结果第 2 张」：`lastSearch` 未被文生图覆盖；
+- [ ] 先搜猫（12 张）再搜狗（8 张），「把它们都加进萌宠相册」：模型写 `${vision.search[-2:]}`，相册工具收到 20 张，`picked` 为这 20 张；
+- [ ] 先搜猫、再搜狗、又搜兔子，「猫和狗都要」：解析为猫、狗两批，不含兔子；
+- [ ] 「有太阳的那张」：模型调 `vision.select`，返回编号后再调业务工具；
+- [ ] 引用展开超过参数 `maxItems`：`VISION_CARDINALITY`，工具未被调用；
 - [ ] 「第 60 张」而本次只搜到 48 张：`VISION_NOT_FOUND`，工具未被调用；
 - [ ] 图片参数填裸 uri：`REF_LITERAL_FORBIDDEN`，工具未被调用；
 - [ ] 图库图交给云修图：运行时直接上传，模型推理只有一轮；同一张图第二次使用不再上传；
