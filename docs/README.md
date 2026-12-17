@@ -14,5 +14,6 @@
 | [Camera-UEC](./Camera-UEC/) | Camera Tab UEC 预览流 / 深度方案 |
 | [视觉chips](./视觉chips/) | 小艺视觉端推荐 / 百科 chips 方案、架构图与评审 PPT |
 | [Jev-Meta-Muse](./Jev-Meta-Muse/) | Jev 与 Meta Muse 一页对照 |
+| [四年度工作总结](./四年度工作总结/) | 2023–2026 量化工作总结稿（可裁剪进绩效材料） |
 
 各主题目录内自包含说明文档、HTML、PPT、生成脚本及所需 `assets/`。
