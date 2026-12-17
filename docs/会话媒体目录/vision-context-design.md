@@ -4,7 +4,8 @@
 > 本篇合并了同目录前几篇的结论，字段以本篇为准：  
 > 讨论过程见 [`vision-context-search-edit-chain.md`](./vision-context-search-edit-chain.md)，业界对照见 [`vision-context-industry-practice.md`](./vision-context-industry-practice.md)，三仓代码对照见 [`vision-context-repo-analysis.md`](./vision-context-repo-analysis.md)。  
 > 配图：[方案架构（聚合 → 编码 → 引用 → 转换 → 执行）](./assets/vision-context-architecture.png)，[端云模块改造与工作量](./assets/vision-ledger-modules.png)，[三层披露与跨轮链路（四图合一）](./assets/vision-context-layers.png)。  
-> 汇报稿：[`vision_context_report.pptx`](./vision_context_report.pptx)（由 `generate_vision_context_ppt.py` 生成）。
+> 汇报稿：[`vision_context_report.pptx`](./vision_context_report.pptx)（由 `generate_vision_context_ppt.py` 生成）。  
+> 开发接入：[`tool-result-ref-dev-spec.md` §13 图片引用](../工具参数引用/tool-result-ref-dev-spec.md)（与结果引用、应用变量名共用一个执行前拦截器；含 `vision.load` 按需看图）。
 
 ---
 
@@ -16,7 +17,7 @@
 
 1. 图片来源不同，地址形态不同：obs 的 fileId、公网 url、本地 uri。
 2. 有的图只出现在回复的 Markdown 里，没有进工具结果，后面的工具拿不到。
-3. 只有前 30 张进模型上下文。「第 35 张」「最后两张」模型看不见。
+3. 只有前 30 张进模型上下文。「第 35 张」「最后两张」模型看不见；先搜猫再搜狗后说「都加进相册」，前一批已经被挤掉。
 4. 端上的图云工具打不开，云上的图端工具要先下载。
 
 方案目标：
@@ -51,7 +52,8 @@
       → Runtime 从全量拼瘦视图，放在当前用户这句话之前
 ③ 模型决定用哪张
       → 序号或编号：直接写引用
-      → 要看整批才知道：先调内置 vision.select
+      → 整批都要：写批次引用
+      → 要按内容在整批里挑：先调内置 vision.select
 ④ 调用修图 / 剪辑前
       → Runtime 解析引用，写 picked
       → 按目标工具在端还是在云，只搬选中的几张
@@ -65,7 +67,7 @@
 
 ### 3.1 全量（Runtime 内部）
 
-在你整理的结构上补了三个字段（标「补」），用来支撑「第几张」和老化。
+在你整理的结构上补了三个字段（标「补」），用来支撑「第几张」和老化；另把单个 `lastSearch` 扩成最近几批的 `searches` 列表。
 
 ```json
 {
@@ -84,11 +86,9 @@
         "turn": 4
       }
     ],
-    "lastSearch": {
-      "resultId": "a1b2c3d4",
-      "first": 13,
-      "count": 48
-    },
+    "searches": [
+      { "resultId": "a1b2c3d4", "query": "海边日落", "first": 13, "count": 48, "turn": 4 }
+    ],
     "picked": [15],
     "nextNumber": 61
   }
@@ -123,9 +123,13 @@
 | `edit` | 修图结果 |
 | `clip` | 剪辑产出的封面或帧（需要时） |
 
-**lastSearch**
+**searches**
 
-指向最近一次搜索。`resultId` 对应 workmemory 里那次的 `dataForTool`。同一批图入账时 number 连续，所以只记 `first` 和 `count`：用户说「搜索结果第 x 张」就是 `number = first + x - 1`。之后再文生图或上传，`lastSearch` 不变；只有下一次搜索才覆盖它。
+最近 K 批搜索（建议 K = 5），每批一个对象。`resultId` 对应 workmemory 里那次的 `dataForTool`；`query` 是那次的搜索词，模型靠它分清「猫」那批和「狗」那批。同一批图入账时 number 连续，所以只记 `first` 和 `count`：用户说「搜索结果第 x 张」就是 `number = first + x - 1`。
+
+- 新的一批追加到末尾；超过 K 批时从头移出。移出的只是批次对象，图片行仍在账本里，按编号照样能用。
+- 文生图、修图、上传都不改 `searches`。
+- `lastSearch` 不单独存，是 `searches` 最后一批的简写。用户说「第 x 张」需要一个默认批次，所以默认指最近一批；以前的批次没有丢，用 `search[-2]` 等写法引用。
 
 **picked**
 
@@ -146,18 +150,33 @@
     { "number": 15, "source": "search", "desc": "日落，有太阳" },
     { "number": 61, "source": "edit",   "desc": "第15张加了帽子" }
   ],
-  "lastSearch": { "first": 13, "count": 48 },
+  "searches": [
+    { "query": "海边日落", "first": 13, "count": 48 }
+  ],
   "picked": [61]
 }
 ```
 
-只留 `number`、`source`、`desc`，外加 `lastSearch` 的范围和 `picked`。`fileId`、`url`、`uri`、`obsBucketName`、`resultId` 都不进。
+只留 `number`、`source`、`desc`，外加每批搜索的 `query` / `first` / `count` 和 `picked`。`fileId`、`url`、`uri`、`obsBucketName`、`resultId` 都不进。
 
-列哪些行：
+**搜索批次只给一个对象，不逐张列行。** 账本仍是每张一行（地址、搬运写回、`picked`、「基于 #15」都按单张记），但模型不需要看到每一行：
+
+| | 逐张列行（原方案） | 每批一个对象（采用） |
+|---|---|---|
+| 每轮 token | 约 1k，每轮重发、在末尾吃不到缓存 | 约 30 |
+| 「第 3 张」 | 能做，用不上明细 | `first + 3 - 1` |
+| 「都加进相册」 | 模型逐个抄编号，易漏 | `${vision.search[-1]}` |
+| 先搜猫再搜狗 | 60 行混在一起，看不清批次 | 两个对象，按 `query` 区分 |
+| 「有太阳的那张」 | 靠 desc 匹配，只覆盖前 30 张 | 调 `vision.select`，多一轮，覆盖整批 |
+
+逐张列行只在按内容挑图时占优，而它只覆盖前 30 张、依赖 tag 质量，还要每轮付 token；语音里多是「第几张」或「都要」。上线前在混合评测集上对比两种方式的选图准确率和平均轮数，确认按内容挑图的占比。
+
+`imageInfo` 列哪些行：
 
 1. `picked` 里的行，一定列。
-2. 最近 N 轮入账的行（N 可配，建议 3～5 轮）。
-3. `lastSearch` 那批：超过 30 张时只列前 30 行，其余只靠 `first`、`count` 表达。
+2. 上传、文生图、修图 / 融合 / 剪辑结果：最近 N 轮入账的列出（N 可配，建议 3～5 轮）。
+3. 搜索图：被选中或被用过一次后才进 `imageInfo`；其余只靠批次对象表达。
+4. 可选：一批不超过 5 张时，直接展开成行。
 
 ---
 
@@ -167,7 +186,7 @@
 系统提示（含 VisionContext 使用约定，见 §11）
 已有对话历史
 VisionContext 瘦视图        ← 每次请求覆盖重写
-[可选] 缩略图像素
+[按需] vision.load 加载的像素（只附这一次）
 当前用户这句话              ← query 在这里
 ```
 
@@ -180,20 +199,20 @@ VisionContext 瘦视图        ← 每次请求覆盖重写
 | 系统提示 | 不放 | 每轮都变，会破坏系统提示缓存 |
 | 当前用户句之前单独一块 | 放 | 和 query 紧挨着，模型能直接对照「第 3 张」「有太阳」 |
 
-**缩略图像素**：只贴 `picked` 的图和 `lastSearch` 前 30 张（沿用现有 30 张上限）。每张缩略图旁标 number。不在这里的图，模型只能看到 `desc`。
+**像素**：默认不附缩略图（原「前 30 张进多模态」随搜索明细一起去掉）。模型需要看图时调 `vision.load` 按需加载，像素只附在下一次请求，不写历史；在整批里按内容挑图时调 `vision.select`。
 
-三层披露（L1 文本瘦视图、L2 缩略图、L3 `vision.select` 临时看图）和一张图跨轮的完整链路见 [四图合一](./assets/vision-context-layers.png)。
+三层披露（L1 文本瘦视图、L2 按需看图 `vision.load`、L3 `vision.select` 在整批里挑；图中 L2 原为默认缩略图，以本文为准）和一张图跨轮的完整链路见 [四图合一](./assets/vision-context-layers.png)。
 
 ### 4.1 消息角色
 
-瘦视图和缩略图放在同一条 **developer** 消息里。它是 Runtime 每轮注入的状态，不是用户说的话；用 developer，模型会把它当成查 number 的清单，而不是用户意图。引用约定仍留在系统提示里，那段固定、可缓存。
+瘦视图（以及 `vision.load` 按需加载的像素）放在同一条 **developer** 消息里。它是 Runtime 每轮注入的状态，不是用户说的话；用 developer，模型会把它当成查 number 的清单，而不是用户意图。引用约定仍留在系统提示里，那段固定、可缓存。
 
 模型协议或 prompt 拼装不认 developer，或会把 developer 消息提前到系统提示里时，退到**单独一条 user** 消息：紧挨在真实 query 前面，正文用 `<VisionContext>…</VisionContext>` 包住，并在系统提示里说明这个标签是会话图片清单。
 
 ```text
 system     引用约定（固定）
 …历史…
-developer  VisionContext 瘦视图 + 缩略图（本次请求现拼）
+developer  VisionContext 瘦视图（+ 按需加载的像素，本次请求现拼）
 user       再淡一点
 ```
 
@@ -202,7 +221,7 @@ user       再淡一点
 现有图片上下文按场景挂：按 promptId 分发到十几个场景 builder，图片只在「有图那一轮」写进上下文，后续轮次删掉。瘦视图不跟这条路：
 
 1. **场景列举不全**：用户会在纯聊天轮说「刚才那张再淡一点」，哪个场景漏挂，模型就看不到图。
-2. **体积已在块内控制**：`picked` 必列、`lastSearch` 只列前 30 行、老化按轮次，不需要再加一层场景开关。
+2. **体积已在块内控制**：`picked` 必列、搜索每批只占一个对象、老化按轮次，不需要再加一层场景开关。
 3. **位置固定，缓存稳定**：每轮同一位置覆盖重写，前缀缓存的切分点不变；按场景忽有忽无会打碎缓存。
 4. **统一渲染**：账本非空就由 prompt 拼装统一渲染同一块，不让各场景 builder 各自决定。会话里没有图时整块不出现——这是「有没有内容」，不是「哪个场景」。
 
@@ -214,7 +233,8 @@ user       再淡一点
 system
   本会话图片在 VisionContext 里，用 number 指代。给工具传图片只写 ${vision.…}，不写地址。
   「第 x 张」默认指最近一次搜索，写 ${vision.lastSearch[x]}；「这张 / 刚才那张」写 ${vision.picked}。
-  描述了内容但清单里对不上时，先调 vision.select。
+  「都要 / 这些」写整批 ${vision.search[k]}，跨批按 query 选批次。
+  按内容在整批里挑时，先调 vision.select。
 
 ……已有对话历史（只追加，里面没有任何一轮的 VisionContext）……
 user       帮我搜去年在海边拍的照片。
@@ -230,20 +250,34 @@ developer  （本次请求现拼，不写回历史）
   {
     "imageInfo": [
       { "number": 3,  "source": "upload", "desc": "室内自拍" },
-      { "number": 13, "source": "search", "desc": "沙滩，阴天" },
-      { "number": 15, "source": "search", "desc": "日落，海边，有太阳" },
-      "… number 16～42，同批搜索前 30 张的明细行 …",
+      { "number": 52, "source": "search", "desc": "海边，戴墨镜" },
       { "number": 61, "source": "edit",   "desc": "第 52 张加了帽子" }
     ],
-    "lastSearch": { "first": 13, "count": 48 },
+    "searches": [ { "query": "去年 海边", "first": 13, "count": 48 } ],
     "picked": [61]
   }
-  [缩略图 number=13] … [缩略图 number=42] [缩略图 number=61]
 
 user       再淡一点。
 ```
 
-模型写 `image.edit { "images": ["${vision.picked}"], "instruction": "颜色再淡一点" }`，Runtime 把 `${vision.picked}` 解析为 number 61。number 43～60 没有明细行和像素，只靠 `lastSearch` 范围知道存在；「第 40 张」由 Runtime 按 `first + 40 - 1 = 52` 换算，模型不需要看见 52。
+模型写 `image.edit { "images": ["${vision.picked}"], "instruction": "颜色再淡一点" }`，Runtime 把 `${vision.picked}` 解析为 number 61。搜索的 48 张只占一个批次对象；#52 因为被修过才单独列出。「第 40 张」由 Runtime 按 `first + 40 - 1 = 52` 换算，模型不需要自己算。
+
+### 4.4 样例：先搜猫、再搜狗，「把它们都加进萌宠相册」
+
+```text
+developer
+  {
+    "imageInfo": [],
+    "searches": [
+      { "query": "猫猫", "first": 13, "count": 12 },
+      { "query": "狗狗", "first": 25, "count": 8 }
+    ],
+    "picked": []
+  }
+user       把它们都加进萌宠相册。
+```
+
+模型写 `album.add { "images": ["${vision.search[-2:]}"], "album": "萌宠" }`。Runtime 展开为 #13～#32 共 20 张；相册在端上、要 uri，图库图本来就是 uri，不搬运；成功后这 20 张成为 `picked`。如果中间还搜了兔子，模型按 `query` 写 `["${vision.search[-3]}", "${vision.search[-2]}"]`，不写 `search[-2:]`。
 
 ---
 
@@ -307,7 +341,8 @@ user       再淡一点。
 | `obsBucketName` | 可选。`refAs` 为 `fileId` 时，这个工具固定用哪个桶 |
 | `descPath` | 可选。tag / caption 字段；数组自动拼成一句 |
 | `source` | 来源枚举 |
-| `isSearch` | 可选。为 true 时这批覆盖 `lastSearch` |
+| `isSearch` | 可选。为 true 时这批追加到 `searches` |
+| `queryPath` | 可选。批次搜索词，默认取工具入参 `query` |
 
 ### 5.2 用户上传
 
@@ -325,7 +360,7 @@ user       再淡一点。
 
 1. 每张图分配 `number = nextNumber++`。
 2. 写 `resultId`、`batchIndex`、`turn`。
-3. `isSearch` 为 true 时，更新 `lastSearch`。
+3. `isSearch` 为 true 时，向 `searches` 追加一批；超过 K 批时移出最早一批。
 4. 入账失败（地址三项都为空）时跳过该项并记日志，不阻断工具结果返回。
 
 ---
@@ -340,11 +375,15 @@ user       再淡一点。
 |----------|--------|----------------|
 | 这张、刚才那张、再淡一点 | `${vision.picked}` | `picked` 里的行 |
 | 第 15 张（瘦视图里看得到的编号） | `${vision.image[15]}` | `number = 15` |
-| 搜索结果第 3 张 | `${vision.lastSearch[3]}` | `number = first + 3 - 1` |
-| 最后两张 | `${vision.lastSearch[-2:]}` | 这批末尾两张 |
+| 搜索结果第 3 张 | `${vision.lastSearch[3]}` | 最近一批 `first + 3 - 1` |
+| 最后两张 | `${vision.lastSearch[-2:]}` | 最近一批末尾两张 |
+| 这些都要 | `${vision.search[-1]}` | 最近一批全部 |
+| 猫和狗都要（先搜猫、再搜狗） | `${vision.search[-2:]}` | 最近两批全部 |
+| 猫的第 2 张（之后又搜了狗） | `${vision.search[-2][2]}` | 倒数第二批第 2 张 |
+| 第 13 到 24 张 | `${vision.image[13:24]}` | 编号闭区间 |
 | 我刚传的 | `${vision.lastUpload}` | 最近一次 `source = upload` 的那批 |
 
-`lastSearch[x]` 的 x 是用户说的序号，从 1 开始，避免模型自己减 1 出错。
+`lastSearch` 等同 `search[-1]`。`[x]` 的 x 是用户说的序号，从 1 开始，避免模型自己减 1 出错。工具图片参数可声明张数上限 `maxItems`，展开后超限时不调用，由模型向用户确认。
 
 ### 6.2 解析规则
 
@@ -361,8 +400,9 @@ user       再淡一点。
 | 选法 | 用户怎么说 | 是否调 `vision.select` | 谁决定是哪张 |
 |------|------------|------------------------|--------------|
 | 序号 | 第 3 张、最后两张 | 不调 | 模型写序号 |
-| 眼前这张 | 有太阳的那张，且在瘦视图或缩略图里 | 不调 | 模型看 desc 或缩略图写 number |
-| 看整批才知道 | 有太阳的那张，不在前 30 张里 | 调 | `vision.select` |
+| 整批 | 这些都要、猫和狗都加进去 | 不调 | 模型写批次引用 |
+| 眼前这张 | 有太阳的那张，且在 `imageInfo` 里（上传、生成、被用过的图） | 不调 | 模型看 desc 写 number |
+| 按内容在批里挑 | 有太阳的那张，在某批搜索结果里 | 调 | `vision.select` |
 | 用户点选 | 在界面上勾了几张 | 不调 | 客户端直接把 number 交给 Runtime 写 `picked` |
 
 ### 7.2 内置工具 vision.select
@@ -371,18 +411,22 @@ Runtime 内置，不由业务各自实现。
 
 ```json
 // 入参
-{ "scope": "lastSearch", "query": "有太阳", "limit": 1 }
+{ "scope": "search[-1]", "query": "有太阳", "limit": 1 }
 // 返回
 { "numbers": [15], "reason": "海边日落，太阳在画面中央" }
 ```
 
 | 项 | 规则 |
 |----|------|
-| `scope` | `lastSearch`（默认）、`all`、或 number 列表 |
+| `scope` | `search[-1]`（默认）、`search[k]`、`all`、或 number 列表 |
 | 怎么选 | 先用 `desc` 里的 tag 文本过滤；不够再把候选缩略图交给视觉模型 |
 | 返回 | 只返回已有 number，Runtime 写入 `picked` |
 | 不做 | 不上传、不下载、不改格式、不生成新地址 |
 | 没选中 | 返回空，`picked` 不变，由模型追问用户 |
+
+### 7.3 内置工具 vision.load
+
+模型需要看像素时调用（例如「哪张更亮」，或上传图 desc 为空）：`{ "numbers": [15, 62], "detail": "low" }`。Runtime 把这几张的像素附在**下一次**请求里，每张标 number；像素不写历史，工具结果只记「已加载 #15、#62」。占一轮，单次建议不超过 4 张；序号已经明确时不先 load。详见 [`tool-result-ref-dev-spec.md` §13.8](../工具参数引用/tool-result-ref-dev-spec.md)。
 
 ---
 
@@ -398,6 +442,8 @@ Runtime 内置，不由业务各自实现。
   "video.clip": { "runsOn": "device", "accepts": ["uri"] }
 }
 ```
+
+开发接入时写在图片参数上：`refKind: "vision"` + `accept.valueTypes`，与结果引用的 `accept` 同一套字段，见 [`tool-result-ref-dev-spec.md` §13.7](../工具参数引用/tool-result-ref-dev-spec.md)。
 
 ### 8.2 搬运规则
 
@@ -428,7 +474,7 @@ Runtime 内置，不由业务各自实现。
 |------|------|
 | 超过 N 轮入账的行 | 不再列进瘦视图 |
 | `picked` 里的行 | 始终列 |
-| `lastSearch` 那批 | 范围 `first`、`count` 始终保留；前 30 行按 N 轮规则老化 |
+| `searches` | 保留最近 K 批的批次对象；更早的批次移出列表，图片行不删 |
 | `number` | 永不回收。老化后用户再说「第 15 张」，Runtime 仍能取到 |
 | 全量上限 | 可选：会话结束清空，或超过 M 行时淘汰最早且不在 `picked` 的行；被淘汰的行再被引用时按 §6.2 报错 |
 
@@ -438,11 +484,11 @@ Runtime 内置，不由业务各自实现。
 
 | 已有机制 | 关系 |
 |----------|------|
-| workmemory `resultDataList` / `dataForTool` | 保留。`lastSearch.resultId` 和每行的 `resultId` 指向它，不复制搜索结果 |
+| workmemory `resultDataList` / `dataForTool` | 保留。`searches[].resultId` 和每行的 `resultId` 指向它，不复制搜索结果 |
 | `${resultId.path}` 引用 + Pre-call 拦截 | 复用。新增 `vision` 命名空间 |
 | mask policy | 复用。`fileId` / `url` / `uri` 字段默认 mask |
 | beforeHook | 复用。地址到工具入参格式的最后一步转换 |
-| 前 30 张进多模态 | 保留上限，改为与瘦视图配合，并给每张标 number |
+| 前 30 张进多模态 | 下线。改为 `vision.load` 按需看图、`vision.select` 按内容挑图 |
 | imageContext（现有用户上传图片上下文） | 收编进 `imageInfo`，`source = upload`。迁移期可双写 |
 
 ---
@@ -455,7 +501,8 @@ Runtime 内置，不由业务各自实现。
 2. 给工具传图片时，只写 `${vision.…}` 引用，不写任何地址。
 3. 用户说「第 x 张」默认指最近一次搜索结果，写 `${vision.lastSearch[x]}`。
 4. 用户说「这张 / 刚才那张」写 `${vision.picked}`。
-5. 用户描述了内容（有太阳、穿红衣服），但 VisionContext 里看不出是哪张时，先调 `vision.select`。
+5. 用户说「都要 / 这些 / 猫和狗都加进去」时写整批 `${vision.search[k]}`，按 `query` 选批次，不逐个抄编号。
+6. 用户描述了内容（有太阳、穿红衣服），而要从搜索批次里挑时，先调 `vision.select`。
 
 ---
 
@@ -474,13 +521,13 @@ Runtime 内置，不由业务各自实现。
 
 | 编号 | 模块 | 改动内容 | 类型 | 依赖 |
 |------|------|----------|------|------|
-| M1 | VisionContext 存储 | 会话级结构：`imageInfo`、`lastSearch`、`picked`、`nextNumber`；随会话生命周期创建、销毁 | 新增 | 会话存储 |
+| M1 | VisionContext 存储 | 会话级结构：`imageInfo`、`searches`、`picked`、`nextNumber`；随会话生命周期创建、销毁 | 新增 | 会话存储 |
 | M2 | 入账：工具返回 | 工具成功返回后的钩子：识别 `media[]` 或读取工具策略 `media` 配置，追加行 | 新增 | M1、M5 |
 | M3 | 入账：上传完成 | 客户端上传完成事件接入，追加 `source = upload` 的行 | 新增或改造 | M1 |
 | M4 | 入账：异步文生图 | 异步回调走 M2 同一入口；确认 Markdown 吐图前已入账 | 改造 | M2 |
 | M5 | 工具策略扩展 | 新增 `media`（入账）、`runsOn`、`accepts`（调用前适配）配置项及加载 | 改造 | 现有工具策略 |
-| M6 | 瘦视图拼装 | 每次请求从全量生成瘦视图，插在当前用户句之前；缩略图标 number | 新增 | M1、上下文拼装 |
-| M7 | 引用解析扩展 | `${vision.*}` 语法解析；越界报错；成功后写 `picked` | 改造 | 现有 Pre-call 拦截、M1 |
+| M6 | 瘦视图拼装 | 每次请求从全量生成瘦视图，插在当前用户句之前；搜索每批一个对象 | 新增 | M1、上下文拼装 |
+| M7 | 引用解析扩展 | `${vision.*}` 语法解析，含批次 `search[k]` 与区间 `image[a:b]`；越界、超 `maxItems` 报错；成功后写 `picked` | 改造 | 现有 Pre-call 拦截、M1 |
 | M8 | vision.select | 内置选图工具：tag 过滤 + 视觉模型；返回 number | 新增 | M1、视觉模型能力 |
 | M9 | 端云搬运 | 按 `runsOn` / `accepts` 上传、下载、签名；结果写回行 | 新增 | M5、M7、obs / 下载能力 |
 | M10 | 老化 | 瘦视图按轮次筛选；可选全量上限淘汰 | 新增 | M6 |
@@ -501,14 +548,14 @@ Runtime 内置，不由业务各自实现。
 | 上传完成是否已有服务端事件 | M3 订阅即可 | 需客户端新增上报 |
 | 文生图是同步还是异步回调、图片是否只在 Markdown | 决定 M4 改造量 | — |
 | 是否已有上传 obs、下载到沙箱、生成签名的能力 | M9 只做编排 | M9 需补底层能力 |
-| 前 30 张进多模态在哪一层截断 | M6 在同一处标 number | — |
+| 前 30 张进多模态在哪一层截断 | 在该处下线，改接 `vision.load` | — |
 
 ### 13.3 建议落地顺序
 
 1. **P0 主链路**：M1、M2、M5、M7、M6、M11，加上图库搜索和修图两个工具的 M13 配置。完成后可跑通「搜索 → 第 3 张 → 修图」。
 2. **P0 端云**：M9。完成后云修图可以用端上图库图。
 3. **P1 补全来源**：M3、M4、M12，以及网搜、文生图的 M13。
-4. **P1 语义选图**：M8。
+4. **P0 语义选图**：M8。搜索不再逐张列行后，「有 xx 的那张」依赖它，随 P0 上线。
 5. **P2**：M10 的全量上限、M14。
 
 ---
@@ -517,10 +564,10 @@ Runtime 内置，不由业务各自实现。
 
 | # | 操作 | 期望 |
 |---|------|------|
-| 1 | 搜「去年拍的照片」，返回 48 张 | 入账 48 行，number 连续；`lastSearch = {first, count: 48}`；瘦视图列前 30 行 |
+| 1 | 搜「去年拍的照片」，返回 48 张 | 入账 48 行，number 连续；`searches` 追加 `{first, count: 48}`；瘦视图只有一个批次对象 |
 | 2 | 「第 3 张 P 个帽子」 | 模型写 `${vision.lastSearch[3]}`；云修图拿到可访问地址；新图入账为 `edit` 并成为 `picked` |
 | 3 | 「再淡一点」 | 用 `picked`，即上一步的新图 |
-| 4 | 「第 40 张」 | 不在前 30 行也能取到 |
+| 4 | 「第 40 张」 | 按 `first + 40 - 1` 取到 |
 | 5 | 「有太阳的那张」，该图在第 42 张 | 调 `vision.select`，返回对应 number |
 | 6 | 搜索后文生图，再说「搜索结果第 2 张」 | `lastSearch` 未被文生图覆盖，取到正确的图 |
 | 7 | 上传自拍后说「和刚才搜的第 5 张融合」 | `lastUpload` 与 `lastSearch[5]` 同时解析成功 |
@@ -528,6 +575,9 @@ Runtime 内置，不由业务各自实现。
 | 9 | 同一张图库图连续两次给云工具 | 只上传一次 |
 | 10 | 「第 60 张」，本次只搜到 48 张 | 不调用工具，提示越界 |
 | 11 | 10 轮后说「第 15 张」 | 该行已不在瘦视图，仍能取到 |
+| 12 | 先搜猫（12 张）再搜狗（8 张），「都加进萌宠相册」 | 模型写 `${vision.search[-2:]}`，相册收到 20 张 |
+| 13 | 先搜猫、狗、兔子，「猫和狗都要」 | 解析为猫、狗两批，不含兔子 |
+| 14 | 引用展开超过参数 `maxItems` | 不调用工具，模型向用户确认 |
 
 ---
 
@@ -539,4 +589,6 @@ Runtime 内置，不由业务各自实现。
 | 全量上限 M | 先不设，会话结束清空 |
 | 「第 x 张」在没有搜索时指什么 | 指最近一次入账的那批 |
 | 同一张图重复入账是否合并 number | 本期不合并 |
-| 缩略图除 `picked` 和前 30 张外是否还补 | 不补，靠 `vision.select` |
+| 搜索批次保留几批 K | 5 |
+| 小批次展开成行的阈值 | 5 张 |
+| 默认缩略图 | 不附，靠 `vision.load` / `vision.select` |
