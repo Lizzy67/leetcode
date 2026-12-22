@@ -65,9 +65,10 @@ SVG 里的文字是真文本，可以导入 PowerPoint（插入 → 图片 → S
 百科搜索不走推荐系统（云），单独成图。
 
 - **端侧**：视觉端调 HiAI 新主体检测（YOLO + 主体检测），出粗分类和主体框；targetId 交给 AREngine 跟踪，按 targetId 去重。二维码、身份证、表格端上直出 chip，二维码先调 ScanKit 识别再弹 chip。
+- **风控**：DM 调用两次，取到图片后先过图片风控，8B 生成的结果再过风控，都通过才下发。
 - **事件 A（Others + 框）**：走小艺看世界视频流链路（RTI 编码上云，仅视频流，不开全双工、不涉及语音）。端上报「端时间戳 + 场景标识（小艺视觉升级）+ 主体框 + targetId」，DM 按时间戳从 MPS 取对应帧送大搜图片搜索，文字结果连同图片送 8B 模型出百科结果，经看世界下行带 targetId 和实体 ID 下发；端上按 targetId 取 AREngine 当前跟踪框，chip 贴物体上屏。
 
-和图 4 推荐链路共用视觉端、HiAI、ScanKit、AREngine、MPS、8B 模型（图上标「共用」）；云侧事件 A 走看世界 DM 和大搜，事件 B 走 UG / 分发服务和 AIGC 大模型，所以分开画。
+和图 4 推荐链路共用视觉端、HiAI、ScanKit、AREngine、MPS、8B 模型（图上标「共用」）；云侧事件 A 走看世界 DM、大搜和风控，事件 B 走 UG / 分发服务和 AIGC 大模型，所以分开画。
 
 ![图 5 百科搜索链路](diagrams/vision_upgrade/fig5_encyclopedia_search_sequence.png)
 
@@ -77,7 +78,10 @@ SVG 里的文字是真文本，可以导入 PowerPoint（插入 → 图片 → S
 - 上报带主体框和 targetId；targetId 同时交给 AREngine 跟踪，按 targetId 去重。
 - 8B 输入为大搜文字结果 + 图片，改写后的内容可以直接上屏。
 - 结果走看世界下行，下发带实体 ID，供卡片和后续对话复用。
+- 风控由 DM 调用：图片风控和生成结果风控，任一拦截则不出百科 chip。
 
 待确认：
 
 - **Q1**：targetId 由谁分配（HiAI 检测结果、视觉端，还是 AREngine 起跟踪时）；目标丢失后重新出现是否换新 id。
+- **Q2**：两次风控各自的时延；结果被拦截时是不出，还是退到只显示上位类。
+- **Q3**：推荐链路（图 4）的 chips 是否也过风控：不经过 DM，由分发服务（云）调用还是另走一套。
