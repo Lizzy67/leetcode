@@ -1,16 +1,16 @@
 # 业界怎么处理「先搜图，再选一张去修」
 
-> 调研结论，用来对照 `vision-context-search-edit-chain.md`。  
-> 日期：2026-11-17。
+> 调研结论，用来对照 [`vision-context-design.md`](./vision-context-design.md)（字段以它为准）和讨论过程 [`vision-context-search-edit-chain.md`](./vision-context-search-edit-chain.md)。  
+> 初稿 2026-11-17；2026-12-24 按现方案更新，并重新核对了 ADK、MCP、OpenAI、Gemini 的官方文档。
 
 ## 结论
 
-业界把这件事拆成两层，和你们现在的分法一致：
+业界把这件事拆成两层，和我们的分法一致：
 
-- **给模型看的**：一段说明，外加少量图片。图片用 `file_id`、URL 或小缩略图，不把原图字节反复塞进每一轮。
+- **给模型看的**：一段说明，外加按需加载的少量图片。图片用 `file_id`、URL 或资源链接，不把原图字节反复塞进每一轮。
 - **给程序留的**：原图放在会话旁边的文件库里。后面的工具拿短号去取，不从对话原文里抠 URL。
 
-没有一家把「图库 id、沙箱路径、公网 URL、云对象」合成一个叫 visionContext 的账本，再加「第 3 张 / 有太阳的那张」。那一层是产品自己做的。模型厂商只保证「这张图有一个稳定 id，后面还能再交给模型或工具」。
+没有一家把「图库 id、沙箱路径、公网 URL、云对象」合成一本会话图片账本，再支持「第 3 张」「有太阳的那张」「猫和狗都要」。这一层是产品自己做的。模型厂商只保证「这张图有一个稳定 id，后面还能再交给模型或工具」。
 
 ## 各家实际怎么做
 
@@ -18,14 +18,23 @@
 
 OpenAI 的工具结果可以是图片或文件。图片要么带 URL，要么带已经上传过的 `file_id`。图像生成的多轮修改不靠模型记住像素，靠上一轮的 `previous_response_id`，或那次 `image_generation_call` 的 id。下一句「改得写实一点」时，服务端自己找到上一张图。
 
-Anthropic 同样有 Files API。多轮对话每次都会重发历史；如果历史里是 base64，图片越大越慢。官方建议上传一次，后面的消息和 tool_result 都写 `file_id`。模型能接着问「和前两张像吗」，应用不用把字节再贴一遍。
+Anthropic 同样有 Files API。多轮对话每次都会重发历史；如果历史里是 base64，图片越大越慢。官方建议上传一次，后面的消息和 tool_result 都写 `file_id`。
 
-这对应你们的 `ref`：真正要传的是短号，不是整张图。他们没有「第 35 张」这种序号，因为他们假设需要看的那几张已经在对话里。
+这对应我们的编号 `#n`：真正要传的是短号，不是整张图。差别是他们的短号由文件服务发，我们的由会话发，而且带来源、能按批次和序号取。他们没有「第 35 张」这种序号，因为默认需要看的那几张已经在对话里。
+
+**看图的清晰度是可调的**，按单张图设置：
+
+| 厂商 | 参数 | 档位 | 说明 |
+|------|------|------|------|
+| OpenAI | `detail` | `low` / `high` / `original` / `auto` | 各模型的尺寸规则不同；当前文档写明部分模型 `low` 不一定比 `high` 省 token |
+| Gemini 3 / 4 | 单张图的 `resolution` | `low` ≈280、`medium` ≈560、`high` ≈1120、`ultra_high` ≈2240 token | 官方对一般识图推荐 `high`；同一请求里可以混用档位 |
 
 来源：
 
 - OpenAI Function calling：工具输出可以是 image / file，用 `file_id`。https://developers.openai.com/API/docs/guides/function-calling
 - OpenAI Image generation：多轮用 `previous_response_id` 或 image call id。https://developers.openai.com/api/docs/guides/tools-image-generation
+- OpenAI Images and vision：`file_id` 输入与 `detail` 档位。https://platform.openai.com/docs/guides/images-vision
+- Gemini Media resolution：单张图档位与 token 数。https://ai.google.dev/gemini-api/docs/media-resolution
 - Anthropic Vision：多轮用 `file_id`，避免每轮重传 base64。https://platform.claude.com/docs/en/build-with-claude/vision
 - Anthropic Files API。https://platform.claude.com/docs/en/build-with-claude/files
 
@@ -33,9 +42,16 @@ Anthropic 同样有 Files API。多轮对话每次都会重发历史；如果历
 
 LangChain 的工具可以返回两份：`content` 进模型，`artifact` 不进模型。文档写明 artifact 是给程序用的，例如大图的 base64、文档 id。Deep Agents 更直接：大图存到文件系统或对象存储，消息里只留路径或 URL。
 
-Google ADK 有独立的 Artifact Service，和会话状态分开。工具里 `save_artifact("chart.png", 图片)`，另一个工具 `load_artifact("chart.png")`。还有内置的 `LoadArtifactsTool`：模型需要看某张图时再加载，加载结果只在这一轮临时出现，不写回永久历史。
+Google ADK 有独立的 Artifact Service，和会话状态分开。工具里 `save_artifact("chart.png", 图片)`，另一个工具 `load_artifact("chart.png")`。内置的 `LoadArtifactsTool` 做两件事：
 
-这就是你们的 workmemory + visionContext。ADK 用文件名当短号；你们用「哪一次搜索的第几张」（文档举例里的 `m12` 只是会话短号，不是既有字段）。ADK 要工具自己调用 `save_artifact`。你们不改旧工具返回，所以改成「工具策略里写 listPath / refPath，Runtime 代为入账」。新工具则直接按约定字段返回，Runtime 认那个固定字段。
+1. 把可用的 artifact 名单写进模型指令；
+2. 模型调用 `load_artifacts` 后，把选中的内容**临时**附在这一次请求里，**不写回会话历史**；后面的轮次要再看，得再调一次。
+
+这就是我们的 workmemory + 视觉账本 + 瘦视图 + `vision.load`：
+
+- ADK 每轮列出的名单，对应我们每轮重算的瘦视图；
+- `load_artifacts` 对应 `vision.load`，同样只附下一次请求、不进历史、占一轮；
+- ADK 要工具自己调用 `save_artifact`。我们不改旧工具返回，所以用工具策略里的 `listPath` / `refPath` 由 Runtime 代为入账；新工具直接返回标准 `media[]` 字段。
 
 来源：
 
@@ -52,7 +68,7 @@ MCP 工具结果里，图片有两种：
 
 一篇实践说明写得很直白：十二张缩略图应该回十二个链接，不要回十二段 base64。链接旁边要有一句文字，否则模型不知道这张图值不值得打开。
 
-这对应你们的「前 30 张可以给模型看，48 张的 id 留在账本」。MCP 没有统一的选图工具，打开哪张由客户端或模型再发一次读资源。
+这对应我们「历史和瘦视图里只有编号与描述，像素按需加载」。MCP 没有统一的选图工具，打开哪张由客户端或模型再发一次读资源；而且仍是一张图一个链接，没有批次。
 
 来源：
 
@@ -63,7 +79,7 @@ MCP 工具结果里，图片有两种：
 
 Google Photos 的 Ask Photos 用自然语言搜库，复杂问题会在后台继续收窄结果。编辑是另一条路：先打开某一张，再在这张上说「去掉背景的车」。帮助文档写明，Ask Photos 只处理已经备份到云端的照片。端上没上传的图，云侧编辑用不了。
 
-也就是说，消费级产品通常不让模型在 48 张里口头点「第 3 张」或「有太阳的那张」然后直接修。它们把选择交给用户点击，把「图必须在云上」交给备份。你们要的语音连续操作（不点开、直接说第几张）比这条产品路径更进一步，所以才需要 `picked` 和调用前上传。
+也就是说，消费级产品通常不让模型在 48 张里口头点「第 3 张」或「有太阳的那张」然后直接修。它们把选择交给用户点击，把「图必须在云上」交给备份。我们要的语音连续操作（不点开、直接说第几张、整批加进相册）比这条产品路径更进一步，所以才需要 `picked`、批次引用和调用前上传。
 
 来源：
 
@@ -74,13 +90,30 @@ Google Photos 的 Ask Photos 用自然语言搜库，复杂问题会在后台继
 
 | 我们现在的做法 | 业界对应 | 差别 |
 |----------------|----------|------|
-| 账本不进模型，只给摘要和少量缩略图 | LangChain artifact、ADK artifact、MCP resource_link | 一致 |
-| 短号 `m12`，不让模型抄 URL | OpenAI / Anthropic `file_id` | 一致。他们的短号是文件服务发的，你们的短号是会话里发的 |
-| 旧工具不改返回，用 `listPath` / `refPath` 入账 | 新工具更常直接返回标准图片块，或自己调用 `save_artifact` | 配置抽取是为了兼容已经上线的搜索。新工具也可以直接返回标准图片块，Runtime 看见就入账 |
-| `vision.select` 在模型没看见的那批里选 | 相册产品用用户点选；框架用「再加载这张」 | 内置选图是语音场景补上的。业界没有一个通用的「四种选法」工具 |
-| 云修图前把图库图上传，端剪辑前把公网图下载 | Google Photos 要求先备份；模型 API 只认 file_id / URL | 一致，而且都只搬即将使用的那张，不搬整次搜索结果 |
+| 账本不进模型，只给瘦视图：编号、来源、描述，搜索每批一个对象 | LangChain artifact、ADK artifact 名单、MCP resource_link | 思路一致。业界一张图一个名字或链接；我们把搜索结果压成批次对象 |
+| 编号 `#n`，不让模型抄地址 | OpenAI / Anthropic `file_id` | 一致。他们的短号由文件服务发，我们的由会话发，而且永不回收 |
+| 默认不附像素，`vision.load` 按需看、不写历史 | ADK `LoadArtifactsTool`；MCP 先给链接再读 | 一致，同样占一轮 |
+| `vision.load` 的 `detail` | OpenAI `detail`、Gemini 单张 `resolution` | 透传给支持档位的模型；不能默认 `low` 一定更省 |
+| 新工具返回标准 `media[]`；旧工具用 `listPath` / `refPath` 入账 | 新工具返回标准图片块，或自己调用 `save_artifact` | 配置抽取只为兼容改不动的旧工具 |
+| `vision.select` 在一批或几批搜索结果里按内容挑 | 相册产品用用户点选；框架用「再加载这张」 | 语音场景补的。业界没有通用的选图工具 |
+| `${vision.search[-2:]}` 整批、跨批引用 | 无 | 语音场景补的。业界都是逐个引用 |
+| 云修图前上传图库图，端剪辑前下载公网图 | Google Photos 要求先备份；模型 API 只认 file_id / URL | 一致，而且都只搬即将使用的那几张，不搬整次搜索结果 |
 
-## 可以借鉴的两点
+## 业界没有直接对应、由我们自己定的
 
-1. 新工具如果愿意改返回，直接带标准图片引用（短号或 URL），比再写一份 `listPath` 更接近 OpenAI、Claude、MCP。`listPath` 留给改不动的旧工具。
-2. 模型要「看」某一张时再加载，看完不写进永久历史。ADK 的 LoadArtifactsTool 就是这样。你们前 30 张投影可以同样处理：超出窗口的图，只有选中之后才补进下一轮，不把 48 张都留在上下文里。
+这几项找不到可以照抄的公开做法，依据见设计文档对应章节：
+
+| 选择 | 原因 | 设计文档 |
+|------|------|----------|
+| 编号会话内永不回收 | 历史里的 `#52` 写下后不改，回收会让旧标签指到别的图 | §3.1、§9 |
+| 瘦视图放在 developer 消息，位于历史之后、当前句之前 | 它是 Runtime 注入的状态，不是用户原话；位置固定，缓存稳定 | §4.1、§4.2 |
+| 搜索结果按批给模型，保留最近几批 | 「第 x 张」「都要」都不需要逐张明细；逐张列行每轮约 1k token | §3.2 |
+| 描述（caption）按需生成，不预先给每张上传图做 | 只靠编号、当前选中就能指代时不需要描述；要按内容认图时 `vision.load` 直接看图 | spec §13.4 |
+| 端侧运行时自己维护账本 | 端上上传完成直接入账，每轮从账本裁瘦视图，不经过额外的轮级上下文中转 | spec §13.3 |
+
+## 已采纳的借鉴
+
+初稿列的两点都已进入方案：
+
+1. 新工具直接返回标准图片引用：现方案的标准 `media[]` 字段，`listPath` 只留给旧工具。
+2. 模型要看某一张时再加载，看完不写进历史：现方案的 `vision.load`，原来「前 30 张进多模态」随之下线。
