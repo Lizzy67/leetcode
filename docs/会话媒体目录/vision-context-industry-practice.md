@@ -269,6 +269,29 @@ Google Photos 的 Ask Photos 用自然语言搜库，复杂问题会在后台继
 - Ask Photos 搜索与编辑。https://support.google.com/photos/answer/15318661
 - 对话式编辑先落在当前打开的那张上。https://blog.google/products-and-platforms/products/photos/ai-photo-editing-google-photos/
 
+## 多轮多图接续：做得好的靠什么
+
+接得好的产品，靠的都不是模型自己记住哪张是哪张，而是下面三种办法之一：
+
+| 办法 | 例子 | 接得好的地方 | 接不上的地方 |
+|------|------|--------------|--------------|
+| 界面上点选 | Midjourney 四宫格下的 U1～U4、V1～V4 按钮；ChatGPT 打开某张图后用 Comment / Select 圈出位置再描述 | 用户点了哪张就是哪张，没有歧义 | 依赖点击，语音场景用不上 |
+| 服务端接上一条链 | Gemini 图像模型的 chat 会话，靠回传 thought signature 保持多轮修图一致；OpenAI `previous_response_id` | 「再写实一点」这类连续改最新一张很稳 | 只适合一条线往下改；「回到前天那张」「第二批第 3 张」仍要模型从历史里猜 |
+| 提示词里给图贴名字 | Gemini 文档建议多参考图用「image 1 / image 2」、`displayName` 或图前插文字标签；Anthropic 的 `Image 1:` | 一次请求内多图分得清 | 名字只在本次请求有效，跨轮跨批不保证 |
+
+公开评测也说明纯靠模型不够：MMID（KDD 2026）的「视觉指代召回」任务里，GPT-4o 在多图多轮对话中认对所指图片 85.5%，开源模型平均 28.8%；MMRC（ACL 2025）发现对话越长记忆越差、中段最差，加一个「记笔记」把关键信息记下来、每轮提醒模型，效果明显提升。
+
+我们的编号账本和每轮瘦视图，相当于把「点选」换成语音能说的编号，把「记笔记」做成 runtime 维护的固定结构。
+
+来源：
+
+- Midjourney U / V 按钮。https://github.com/midjourney/docs/blob/main/data/faq.txt
+- ChatGPT 图片编辑与图库。https://help.openai.com/en/articles/11084440-images-in-chatgpt
+- Gemini 多轮修图与 thought signature。https://docs.cloud.google.com/gemini/platform/models/capabilities/thinking/thought-signatures
+- Gemini 多参考图标注。https://docs.cloud.google.com/gemini/platform/models/capabilities/gemini-image-generation-best-practices
+- MMID。https://dl.acm.org/doi/10.1145/3770855.3817554
+- MMRC。https://aclanthology.org/2025.acl-long.1096/
+
 ## 和我们方案的对照
 
 | 我们现在的做法 | 业界对应 | 差别 |
