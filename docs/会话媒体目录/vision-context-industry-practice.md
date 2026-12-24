@@ -29,6 +29,72 @@
 
 这种情况下模型从头到尾只读文字，「选哪张」靠编号和描述；地址由运行时换。按序号、按当前选中、按整批指代，都不需要看像素。
 
+#### 展开：同一次搜图（返回 3 张）在各家长什么样
+
+**LangChain：工具作者自己写 `content` 和 `artifact`**
+
+```python
+ToolMessage(
+    tool_call_id="call_1",
+    content="找到 3 张：1. 海边日落  2. 沙滩阴天  3. 戴墨镜自拍",
+    artifact={"photos": [
+        {"path": "file://media/Photo/10082"},
+        {"path": "file://media/Photo/10090"},
+        {"path": "file://media/Photo/10131"},
+    ]},
+)
+```
+
+- 下一轮模型只看到 `content` 那一行字；三条路径只有代码能读。
+- 「1、2、3」是这个工具这一次自己写的序号，下一次搜索又从 1 开始，框架不保证跨次不重。
+- 模型要把「第 2 张」交给修图工具时，LangChain 没有现成机制：要么开发者让修图工具收序号、自己去上一条消息的 `artifact` 里查路径；要么把路径写进 `content`，让模型抄。
+
+**MCP：工具返回一组 `resource_link`**
+
+```json
+[
+  { "type": "resource_link", "uri": "file:///media/Photo/10082", "name": "海边日落", "description": "2025-07 拍摄，有太阳", "mimeType": "image/jpeg" },
+  { "type": "resource_link", "uri": "file:///media/Photo/10090", "name": "沙滩阴天", "mimeType": "image/jpeg" },
+  { "type": "resource_link", "uri": "file:///media/Photo/10131", "name": "戴墨镜自拍", "mimeType": "image/jpeg" }
+]
+```
+
+- 每张图一个链接，带名字和说明，像素不在结果里。
+- 规范没规定客户端怎么把它呈现给模型；常见做法是原样给，所以 `uri` 模型也看得到，下一步传图时多半由模型抄 `uri`。
+
+**ADK：`LoadArtifactsTool` 每次请求都往指令里加一段名单**（源码原文）
+
+```text
+You have a list of artifacts:
+  ["sunset.png", "beach.png", "user:selfie.png"]
+
+  When the user asks questions about any of the artifacts, you should call the
+  `load_artifacts` function to load the artifact. Always call load_artifacts
+  before answering questions related to the artifacts, regardless of whether the
+  artifacts have been loaded before. Do not depend on prior answers about the
+  artifacts.
+```
+
+- 名单只有文件名，是谁 `save_artifact` 时起的名；没有来源、没有描述，除非文件名本身起得有意义（可以继承这个工具改写这段说明）。
+- 这段每次请求现加，不进会话历史，和我们的瘦视图同一思路。
+- 它默认的指令是「问到就先加载再回答」，即假定模型要看图，偏向情况二。
+
+**我们：每轮瘦视图**
+
+```json5
+{ imageInfo: [], searches: [ { query: "海边", first: 13, count: 3 } ], picked: [] }
+```
+
+历史里留「图库搜索：找到 3 张 → #13～#15」。「第 2 张」写 `${vision.lastSearch[2]}`，Runtime 换成 #14 的地址；编号会话内唯一，下一次搜索从 #16 起。
+
+#### 展开：地址放哪、描述从哪来、文字认不出时
+
+| 问题 | 业界具体怎么做 | 我们 |
+|------|----------------|------|
+| 地址放哪 | LangChain：放进 `artifact`，模型看不到，代码自己取。Deep Agents：图存到虚拟文件系统，`content` 里写 `已保存到 /images/sunset.png`，模型看得到路径。OpenAI / Anthropic：`file_id` 写在请求结构里，模型看不到 | 账本里，模型只见编号 |
+| 描述从哪来 | 工具返回里本来就有的标题、tag；或 Deep Agents 建议的子 agent：主 agent 派一个任务「看这 3 张，各写一句」，子 agent 用多模模型看图，只把文字交回主 agent | 工具返回的 tag / caption 进 `desc`；上传图默认空，要认内容时再看 |
+| 文字认不出是哪张 | 没有统一做法：要么让用户点选，要么换多模模型看图 | `vision.select({scope, query})`：先用 desc 过滤，不够再由视觉模型看候选，只回 `{numbers: [14]}`，主模型可以是纯文本 |
+
 ### 情况二：多模模型，需要判断要不要看图
 
 适用于「哪张更亮」「有太阳的那张」、上传图没有描述、要按图内容回答问题。
@@ -40,6 +106,49 @@
 | 控制每张图的清晰度 | OpenAI `detail`、Gemini 单张 `resolution` | 档位越高 token 越多 |
 
 「要不要看」没有哪家在运行时自动判断，都是给模型一个加载工具，由模型按指令自己决定调不调。我们同样：默认不附像素；序号已明确时直接调业务工具；需要看像素时调 `vision.load`；要在整批里按内容挑时调 `vision.select`。
+
+#### 展开：三种做法各走一遍
+
+**做法 1：工具每次都把图放进结果**
+
+```python
+# LangChain：content 里放图片块
+ToolMessage(tool_call_id="call_1", content=[
+    {"type": "text", "text": "找到 3 张："},
+    {"type": "image", "url": "https://cdn.example/10082.jpg"},
+    {"type": "image", "url": "https://cdn.example/10090.jpg"},
+    {"type": "image", "url": "https://cdn.example/10131.jpg"},
+])
+```
+
+MCP 是 `{"type": "image", "data": "<base64>", "mimeType": "image/png"}`；OpenAI 是工具结果里放 `input_image` 数组。效果一样：这几张图进了历史，之后每一轮都随历史重发。按 Gemini `high` 一张约 1120 token 估，48 张就是每轮约 5 万 token。历史被压缩成摘要时，Deep Agents 文档写明旧轮次的图片块会丢掉，只剩摘要里的文字。
+
+**做法 2：先给名单，模型决定再加载**（ADK 源码里的实际流程）
+
+1. 第 N 次请求：指令里带上面那段名单。用户问「哪张最亮」。
+2. 模型调用 `load_artifacts({"artifact_names": ["sunset.png", "beach.png"]})`。
+3. 工具结果写进历史的只有一句：`artifact contents temporarily inserted and removed. to access these artifacts, call load_artifacts tool again.`
+4. 第 N+1 次请求：ADK 在这一次请求里临时追加一条 user 内容「`Artifact sunset.png is:` + 图片」，模型看着图回答。
+5. 第 N+2 次请求：图不在了，要看得再调一次。
+
+MCP 的对应做法是先给 `resource_link`，要看时再 `resources/read`；读回的内容按普通结果处理，规范没有「只附一次」的约定。
+
+**做法 3：控制每张图的清晰度**
+
+```json
+{ "type": "input_image", "file_id": "file-abc", "detail": "low" }
+```
+
+Gemini 是在单张图上设 `"resolution": "low"`（约 280 token）到 `"ultra_high"`（约 2240 token）。只决定看得多细、花多少 token，不决定看不看。
+
+**我们对应的写法**
+
+```json5
+// 模型要比较亮度：先加载
+vision.load({ numbers: [13, 14], detail: "low" })
+// 历史里只留：已加载 #13、#14 供本次查看
+// 下一次请求临时附上 #13、#14 的像素，每张标编号；再下一次就没有了
+```
 
 ## 各家实际怎么做
 
