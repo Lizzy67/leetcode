@@ -1,7 +1,7 @@
 # 业界怎么处理「先搜图，再选一张去修」
 
 > 调研结论，用来对照 [`vision-context-design.md`](./vision-context-design.md)（字段以它为准）和讨论过程 [`vision-context-search-edit-chain.md`](./vision-context-search-edit-chain.md)。  
-> 初稿 2026-11-17；2026-12-24 按现方案更新，并重新核对了 ADK、MCP、OpenAI、Gemini 的官方文档。
+> 初稿 2026-11-17；2026-12-24 按现方案更新，并重新核对了 ADK、MCP、OpenAI、Gemini、Anthropic Files API 的官方文档。
 
 ## 结论
 
@@ -16,9 +16,29 @@
 
 ### 1. 模型厂商：原图换成 file_id，多轮继续引用
 
-OpenAI 的工具结果可以是图片或文件。图片要么带 URL，要么带已经上传过的 `file_id`。图像生成的多轮修改不靠模型记住像素，靠上一轮的 `previous_response_id`，或那次 `image_generation_call` 的 id。下一句「改得写实一点」时，服务端自己找到上一张图。
+OpenAI 的工具结果可以是字符串，也可以是图片或文件对象的数组。给模型的图片有三种写法：公网 URL、base64 data URL、Files API 上传后得到的 `file_id`（上传时 `purpose` 填 `vision`，文件存在 OpenAI 的文件存储里）。
 
-Anthropic 同样有 Files API。多轮对话每次都会重发历史；如果历史里是 base64，图片越大越慢。官方建议上传一次，后面的消息和 tool_result 都写 `file_id`。
+多轮修图不靠模型记住像素，有两种接法：
+
+- **`previous_response_id`**：接上一整次回复（`resp_…`）。服务端把那条链上的全部历史接回来，包括里面所有的图，不是只留一张；回复对象默认保存 30 天，链上历史仍按输入 token 计费。下一句「改得写实一点」改哪张，由模型看上下文自己判断。
+- **`image_generation_call` 的 id**：只接某一次生图结果（`ig_…`），把它作为输入项放回请求，明确指定改这一张。
+
+`resp_…`、`ig_…`、`file-…` 是三种不同对象的 id：一整次回复、回复里的一次生图、存储里的一个文件。它们都写在 API 请求结构里，由服务端换成历史或像素，模型看到的是图和文字，不是这些 id。所以多张图时「改哪张」仍要么靠模型看图判断，要么由开发者传具体的 `ig_…`。OpenAI 没有给图编号，这正是我们要补的。
+
+Anthropic 的 Files API 是一个工作区级的文件存储：
+
+| 能力 | 说明 |
+|------|------|
+| 上传一次、按 `file_id` 引用 | 用在 `image`（jpeg / png / gif / webp）、`document`（PDF、纯文本）、`container_upload`（交给代码执行工具的数据）三种内容块里，不用每轮重传 base64 |
+| 下载 | 只能下载 skill 或代码执行工具生成的文件；自己上传的文件不能下载 |
+| 管理 | 列表（分页，每页最多 1000 条）、查元数据、删除；上传后不能改、不能重命名 |
+| 过期 | 上传时可设 `expires_in_seconds`，1 小时到 90 天；不设就一直保留到删除 |
+| 容量 | 单文件 500 MB，每个组织共 1 TB |
+| 隔离 | 按工作区，不按用户、会话；同一工作区的任何请求都能引用。官方要求不要接受用户传来的 `file_id`，用户与文件的对应关系由应用自己维护；多租户每个租户一个工作区 |
+| 费用与限流 | 上传、下载、列表、删除都免费；文件内容进请求时按输入 token 计费。约 500 次 / 分钟 |
+| 状态 | 已正式发布，不再需要 beta 请求头；不支持零数据保留 |
+
+它解决的是「同一份字节不重复上传」，不管「这一会话里有哪些图、第几张是哪张」。用户、会话和文件之间的对应要应用自己记，这一层就是我们的视觉账本。
 
 这对应我们的编号 `#n`：真正要传的是短号，不是整张图。差别是他们的短号由文件服务发，我们的由会话发，而且带来源、能按批次和序号取。他们没有「第 35 张」这种序号，因为默认需要看的那几张已经在对话里。
 
@@ -31,9 +51,10 @@ Anthropic 同样有 Files API。多轮对话每次都会重发历史；如果历
 
 来源：
 
-- OpenAI Function calling：工具输出可以是 image / file，用 `file_id`。https://developers.openai.com/API/docs/guides/function-calling
+- OpenAI Function calling：工具输出可以是字符串，或图片 / 文件对象数组。https://developers.openai.com/api/docs/guides/function-calling
 - OpenAI Image generation：多轮用 `previous_response_id` 或 image call id。https://developers.openai.com/api/docs/guides/tools-image-generation
-- OpenAI Images and vision：`file_id` 输入与 `detail` 档位。https://platform.openai.com/docs/guides/images-vision
+- OpenAI Conversation state：`previous_response_id` 串起整条历史，回复默认存 30 天，链上输入照常计费。https://developers.openai.com/api/docs/guides/conversation-state
+- OpenAI Images and vision：URL / base64 / `file_id` 三种输入与 `detail` 档位。https://platform.openai.com/docs/guides/images-vision
 - Gemini Media resolution：单张图档位与 token 数。https://ai.google.dev/gemini-api/docs/media-resolution
 - Anthropic Vision：多轮用 `file_id`，避免每轮重传 base64。https://platform.claude.com/docs/en/build-with-claude/vision
 - Anthropic Files API。https://platform.claude.com/docs/en/build-with-claude/files
