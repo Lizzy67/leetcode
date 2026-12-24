@@ -1,13 +1,13 @@
 # 业界怎么做多轮多图的接续与选图
 
 > 用来对照 [`vision-context-design.md`](./vision-context-design.md)（字段以它为准）。  
-> 初稿 2026-11-17；2026-12-24 按「场景 → 方案大类 → 各家实现」重写，并核对了各家官方文档和 ADK、Codex 源码。
+> 初稿 2026-11-17；2026-12-24 按「场景 → 方案大类 → 各家实现」重写，并核对了各家官方文档和 ADK、Codex、DeepSeek Harness 源码与说明。
 
 ## 结论
 
 - 接得好的产品都不靠模型自己记住哪张是哪张，而是借外力：界面点选、服务端接上一条链、给图贴名字、名单加按需加载。
 - 模型厂商只管「这张图有个 id，后面还能再用」，并建议多图时贴 `Image 1:` 这类标签；会话里有哪些图、第几张是哪张，要应用自己记。
-- Agent 框架里最接近我们的是 Google ADK：文件存在会话旁边，每轮现加一份名单，模型要看时再加载、只附一次。它没有编号、来源、描述和批次，也不负责把指代换成工具要的地址。
+- Agent 框架里最接近我们的是 Google ADK：文件存在会话旁边，每轮现加一份名单，模型要看时再加载、只附一次。其次是 DeepSeek Harness：历史只存附件引用，每张图前贴附件 id，纯文本模型看占位。两者都没有短编号、批次引用，也不负责把指代换成工具要的地址。
 - 没找到哪家做了会话级、永不回收、可按批次引用的编号，这一层是语音场景要我们自己补的。
 
 ## 一、场景入口
@@ -34,8 +34,8 @@
 |------|----------|------|------------|--------------|
 | A. 界面点选 | 用户点哪张就是哪张 | Midjourney 四宫格的 U1～U4 / V1～V4；ChatGPT 打开图后用 Comment / Select 圈位置；Google Photos 先打开一张再说怎么改 | 全部，且没有歧义 | 依赖点击，语音用不上 |
 | B. 服务端接上一条链 | 模型从接回来的历史里自己判断 | OpenAI `previous_response_id`；Gemini chat 会话回传 thought signature；Grok `previous_response_id` | 连续改最新一张 | 回到之前某张、按序号、整批，仍靠模型猜 |
-| C. 给图贴名字 | 文字标签 `Image 1:` / `image 1` | Anthropic、Gemini 的官方建议；Codex 把附件标成 `[Image #N]` | 一次请求内多图分得清 | 名字由开发者或产品自己发，框架不保证跨轮跨批稳定 |
-| D. 名单 + 按需加载 | 文件名或路径 | ADK `LoadArtifactsTool`；Claude Code `Read`、Codex `view_image` 按路径看图；MCP `resource_link` | 图多、大部分轮次不用看像素 | 名单只有名字；看图多一轮 |
+| C. 给图贴名字 | 文字标签 `Image 1:` / `image 1` | Anthropic、Gemini 的官方建议；Codex 把附件标成 `[Image #N]`；DeepSeek Harness 每张图前写附件 id | 一次请求内多图分得清 | 名字由开发者或产品自己发，框架不保证跨轮跨批稳定 |
+| D. 名单 + 按需加载 | 文件名或路径 | ADK `LoadArtifactsTool`；Cursor、Claude Code、Codex、DeepSeek Harness 按路径读图；MCP `resource_link` | 图多、大部分轮次不用看像素 | 名单只有名字；看图多一轮 |
 | E. 图片块一直留在历史 | 模型直接看历史里的图 | LangChain `content` 放图片块；OpenAI Agents SDK `ToolOutputImage`；Vercel AI SDK `toModelOutput`；MCP `image` | 图少、轮次短 | 每轮都占 token，历史一压缩旧图就丢 |
 
 我们的方案 = C 做成会话级（编号由 Runtime 统一发、永不回收、可按批次）+ D（瘦视图当名单，`vision.load` 按需看）+ 补一个按内容挑的 `vision.select`。语音场景没有 A，所以要用编号顶替点选。
@@ -142,12 +142,20 @@ ToolMessage(
 
 Deep Agents（LangChain 的 agent 框架）的多模态建议：大图存文件系统或对象存储，返回一句描述加路径；长对话传引用不传 base64；看图多的活交给子 agent，主 agent 只拿回文字；历史压缩成摘要时旧图会丢，只剩摘要里的文字。
 
-### 4.3 编程类 agent：路径当句柄，按需看图
+### 4.3 编程类 agent：Cursor、Claude Code、Codex、DeepSeek Harness
 
-- **Claude Code**：`Read` 工具传绝对路径即可读图，返回的图片按模型限制缩放后给模型看。MCP 工具返回的图（如浏览器截图）在内联显示的同时存到会话的 `tool-results` 目录，后面可以按路径再裁剪、复用。
+这一类都是「用户贴的图直接进消息，工作区里的图按路径读」，路径就是图的名字。
+
+- **Cursor**：用户粘贴、拖入的截图作为附件随消息发给模型；工作区里的图片用读文件工具按路径读（png / jpg / gif / webp / svg，需模型支持看图）；`@Browser` 和浏览器工具能截图。看图多的活可以交给子 agent：主 agent 把文件路径传给它，子 agent 看完只回文字。长对话会被压缩成文字摘要。
+- **Claude Code**：`Read` 工具传绝对路径即可读图，按模型限制缩放后给模型看。MCP 工具返回的图（如浏览器截图）内联显示的同时存到会话的 `tool-results` 目录，后面可以按路径再裁剪、复用。
 - **Codex**：内置 `view_image(path, detail?)` 按本地路径加载图片；用户附上的图标成 `[Image #N]`。
+- **DeepSeek Harness（dsh）**：DeepSeek 开源的 agent 框架，自带编程 CLI。它在这一类里做得最细，也是除 ADK 外最接近我们的：
+  - 图片是会话里的持久附件，历史里存附件引用，不存字节；`read_image(file_path)` 读进来的图也成为附件。
+  - 每次请求，保留的图尽量走 DeepSeek Files API 的 `file_id`，**每张图前面插一段文字，写明它的附件 id 和实际发送尺寸**，工作区能访问时还带一个只读路径。
+  - 纯文本模型收到的是稳定的占位文字（附件 id），历史里的引用不变。
+  - 图太多超出预算（默认每次请求最多 600 张、Files 方式 128 MiB）时，最老的图被永久换成占位文字（附件 id + 只读路径），并记成事件，换模型、恢复会话后仍保持；按台阶批量换，避免每来一张新图就改写旧前缀、打掉缓存。要再看就用 `read_image` 按路径读回。
 
-和 ADK 一样是「名字 + 按需加载」，只是名字换成了文件路径，由模型从对话或 shell 输出里抄。
+和 ADK 一样是「名字 + 按需加载」，名字换成了文件路径或附件 id，由模型从对话里抄。DeepSeek Harness 和我们有三点相同：历史只存引用、每张图贴标识、纯文本模型看占位。差别是它默认把图留在请求里，超预算才换成占位；标识是完整附件 id 和路径，不是短编号；没有批次和序号引用，也不负责把指代换成别的工具要的地址。
 
 ### 4.4 图片块直接进历史的框架
 
@@ -177,8 +185,8 @@ Deep Agents（LangChain 的 agent 框架）的多模态建议：大图存文件�
 | 我们的做法 | 业界对应 | 差别 |
 |------------|----------|------|
 | 账本不进模型，每轮给瘦视图 | ADK 名单、LangChain `artifact`、MCP `resource_link` | 思路一致；我们带来源和描述，搜索结果按批折叠 |
-| 编号 `#n`，模型不抄地址 | Anthropic / Gemini 的 `Image 1:` 建议；Codex `[Image #N]`；Files API `file_id` | 我们的编号会话级、永不回收、可按批次 |
-| `vision.load` 按需看、不写历史 | ADK `load_artifacts`；Claude Code `Read`；Codex `view_image` | 一致 |
+| 编号 `#n`，模型不抄地址 | Anthropic / Gemini 的 `Image 1:` 建议；Codex `[Image #N]`；DeepSeek Harness 附件 id；Files API `file_id` | 我们的编号会话级、永不回收、可按批次 |
+| `vision.load` 按需看、不写历史 | ADK `load_artifacts`；Cursor / Claude Code 读文件；Codex `view_image`；DeepSeek Harness `read_image` | 一致 |
 | `vision.select` 按内容挑，只回编号 | 产品用用户点选 | 语音场景补的，业界没有通用选图工具 |
 | `${vision.search[-2:]}` 整批、跨批 | 无 | 语音场景补的 |
 | 调用前按工具要求上传、下载、签名 | Google Photos 要求先备份到云；模型 API 只认 `file_id` / URL | 都只搬即将使用的那几张 |
@@ -205,5 +213,7 @@ Deep Agents（LangChain 的 agent 框架）的多模态建议：大图存文件�
 - ADK Artifacts：https://adk.dev/artifacts/ ；`LoadArtifactsTool` 源码：https://github.com/google/adk-python/blob/main/src/google/adk/tools/load_artifacts_tool.py
 - LangChain 工具与 `ToolRuntime`：https://docs.langchain.com/oss/python/langchain/tools ；Deep Agents 多模态：https://docs.langchain.com/oss/python/deepagents/multimodal
 - Claude Code `Read`：https://code.claude.com/docs/en/tools-reference ；Codex `view_image`：https://github.com/openai/codex/blob/main/codex-rs/tools/src/view_image.rs
+- Cursor 图片输入与读图：https://cursor.com/changelog/1-7
+- DeepSeek Harness 图片附件：https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/llm/llm-deepseek/README.md ；超预算换占位：https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/compaction/compaction-image-offload/README.md ；`read_image`：https://deepseek-harness.github.io/deepseek-harness/en/reference/tool-catalog
 - OpenAI Agents SDK 工具：https://openai.github.io/openai-agents-python/tools/ ；Vercel AI SDK：https://ai-sdk.dev/docs/ai-sdk-core/tools-and-tool-calling ；AutoGen 工具结果只支持字符串：https://github.com/microsoft/autogen/discussions/6381
 - MCP 工具结果：https://modelcontextprotocol.io/specification/draft/server/tools ；资源 URI：https://modelcontextprotocol.io/specification/2025-06-18/server/resources
