@@ -7,7 +7,7 @@
 
 - 接得好的产品都不靠模型自己记住哪张是哪张，而是借外力：界面点选、服务端接上一条链、给图贴名字、名单加按需加载。
 - 模型厂商只管「这张图有个 id，后面还能再用」，并建议多图时贴 `Image 1:` 这类标签；会话里有哪些图、第几张是哪张，要应用自己记。
-- Agent 框架里最接近我们的是 Google ADK：文件存在会话旁边，每轮现加一份名单，模型要看时再加载、只附一次。其次是 DeepSeek Harness：历史只存附件引用，每张图前贴附件 id，纯文本模型看占位。两者都没有短编号、批次引用，也不负责把指代换成工具要的地址。
+- Agent 框架里最接近我们的是 Google ADK：文件存在会话旁边，每轮现加一份名单，模型要看时再加载、只附一次。它没有编号、来源、描述和批次，也不负责把指代换成工具要的地址。编程类 agent（Cursor、DeepSeek Harness 等）走的是另一条路：默认把图全给模型，路径当名字，超预算才降级成占位。
 - 没找到哪家做了会话级、永不回收、可按批次引用的编号，这一层是语音场景要我们自己补的。
 
 ## 一、场景入口
@@ -34,7 +34,7 @@
 |------|----------|------|------------|--------------|
 | A. 界面点选 | 用户点哪张就是哪张 | Midjourney 四宫格的 U1～U4 / V1～V4；ChatGPT 打开图后用 Comment / Select 圈位置；Google Photos 先打开一张再说怎么改 | 全部，且没有歧义 | 依赖点击，语音用不上 |
 | B. 服务端接上一条链 | 模型从接回来的历史里自己判断 | OpenAI `previous_response_id`；Gemini chat 会话回传 thought signature；Grok `previous_response_id` | 连续改最新一张 | 回到之前某张、按序号、整批，仍靠模型猜 |
-| C. 给图贴名字 | 文字标签 `Image 1:` / `image 1` | Anthropic、Gemini 的官方建议；Codex 把附件标成 `[Image #N]`；DeepSeek Harness 每张图前写附件 id | 一次请求内多图分得清 | 名字由开发者或产品自己发，框架不保证跨轮跨批稳定 |
+| C. 给图贴名字 | 文字标签 `Image 1:` / `image 1` | Anthropic、Gemini 的官方建议；Codex 把附件标成 `[Image #N]`；DeepSeek Harness 每张图前写哈希 id 和路径 | 一次请求内多图分得清 | 名字由开发者或产品自己发，框架不保证跨轮跨批稳定 |
 | D. 名单 + 按需加载 | 文件名或路径 | ADK `LoadArtifactsTool`；Cursor、Claude Code、Codex、DeepSeek Harness 按路径读图；MCP `resource_link` | 图多、大部分轮次不用看像素 | 名单只有名字；看图多一轮 |
 | E. 图片块一直留在历史 | 模型直接看历史里的图 | LangChain `content` 放图片块；OpenAI Agents SDK `ToolOutputImage`；Vercel AI SDK `toModelOutput`；MCP `image` | 图少、轮次短 | 每轮都占 token，历史一压缩旧图就丢 |
 
@@ -149,13 +149,18 @@ Deep Agents（LangChain 的 agent 框架）的多模态建议：大图存文件�
 - **Cursor**：用户粘贴、拖入的截图作为附件随消息发给模型；工作区里的图片用读文件工具按路径读（png / jpg / gif / webp / svg，需模型支持看图）；`@Browser` 和浏览器工具能截图。看图多的活可以交给子 agent：主 agent 把文件路径传给它，子 agent 看完只回文字。长对话会被压缩成文字摘要。
 - **Claude Code**：`Read` 工具传绝对路径即可读图，按模型限制缩放后给模型看。MCP 工具返回的图（如浏览器截图）内联显示的同时存到会话的 `tool-results` 目录，后面可以按路径再裁剪、复用。
 - **Codex**：内置 `view_image(path, detail?)` 按本地路径加载图片；用户附上的图标成 `[Image #N]`。
-- **DeepSeek Harness（dsh）**：DeepSeek 开源的 agent 框架，自带编程 CLI。它在这一类里做得最细，也是除 ADK 外最接近我们的：
-  - 图片是会话里的持久附件，历史里存附件引用，不存字节；`read_image(file_path)` 读进来的图也成为附件。
-  - 每次请求，保留的图尽量走 DeepSeek Files API 的 `file_id`，**每张图前面插一段文字，写明它的附件 id 和实际发送尺寸**，工作区能访问时还带一个只读路径。
-  - 纯文本模型收到的是稳定的占位文字（附件 id），历史里的引用不变。
-  - 图太多超出预算（默认每次请求最多 600 张、Files 方式 128 MiB）时，最老的图被永久换成占位文字（附件 id + 只读路径），并记成事件，换模型、恢复会话后仍保持；按台阶批量换，避免每来一张新图就改写旧前缀、打掉缓存。要再看就用 `read_image` 按路径读回。
+- **DeepSeek Harness（dsh）**：DeepSeek 开源的 agent 框架，自带编程 CLI。这一类里图片处理做得最细（以下按源码）：
+  - 图片是会话里的持久附件，id 是内容哈希 `sha256:<64 位>`；历史里存附件引用，不存字节。`read_image(file_path)` 读进来的图也成为附件。
+  - **默认每次请求都带上全部保留的图**（走 Files API 的 `file_id`，省带宽不省视觉 token），每张图前插一句：
 
-和 ADK 一样是「名字 + 按需加载」，名字换成了文件路径或附件 id，由模型从对话里抄。DeepSeek Harness 和我们有三点相同：历史只存引用、每张图贴标识、纯文本模型看占位。差别是它默认把图留在请求里，超预算才换成占位；标识是完整附件 id 和路径，不是短编号；没有批次和序号引用，也不负责把指代换成别的工具要的地址。
+    ```text
+    Image "screenshot.png" (sha256:9f2c1a7b…); request preview 1302x1302px. Normalized copy (read-only; …): "/…/attachments/9f2c….png" … Copy to a writable path ending in .png before editing.
+    ```
+
+  - 纯文本模型：每张图换成 `[image omitted because this model accepts text only; attachment sha256:9f2c1a7b]`，历史里的引用不变。
+  - 超过每次请求 600 张或 128 MiB：从最老的按台阶成批去掉（20 张 / 64 MiB 一批，保住提示缓存），换成 `[image omitted to fit request image limits; "名字" (sha256:…). Normalized copy …: "路径" …]`，并记成事件，换模型、恢复会话后仍保持。要再看就用 `read_image` 按路径读回。
+
+这一类本质是「全给 + 路径当名字」：Cursor、Claude Code、Codex 靠模型从对话里抄路径；DeepSeek Harness 在此基础上给每张图贴哈希 id 和路径，并在超预算或换纯文本模型时降级成占位。和我们相同的只有两点：历史存引用、纯文本模型看占位。不同的是它默认给全部像素（我们默认不给），标识是长哈希加路径（我们是短编号），没有批次、序号引用，也不负责把指代换成工具要的地址。可借鉴的是按台阶成批降级以保住缓存，以及在占位里写明怎么把图再拿回来。
 
 ### 4.4 图片块直接进历史的框架
 
